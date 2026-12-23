@@ -24,6 +24,7 @@ import type {
 import {
   DEFAULT_SERVINGS,
   MAX_SERVINGS,
+  batchMealsOf,
   batchesOf,
   isFinished,
   localToday,
@@ -61,7 +62,11 @@ export interface Repository {
   changeServings(weekId: string, mealId: string, delta: number): Promise<void>
   /** 作り置き枠に料理を足す。その開始日の週がなければ作る。週のIDを返す */
   addBatch(startDate: string, dishId: string): Promise<string>
+  /** 献立に入れた分も一緒に外す */
   removeBatch(weekId: string, batchId: string): Promise<void>
+  /** 作り置きを食べる日を献立に足す。その開始日の週がなければ作る。週のIDを返す */
+  addBatchMeal(startDate: string, date: string, batchId: string): Promise<string>
+  removeBatchMeal(weekId: string, batchMealId: string): Promise<void>
   /** 作り置きを「食べきった」にする、または戻す。weekId は作った週。終わった週でもできる */
   setEaten(weekId: string, batchId: string, eaten: boolean): Promise<void>
   changeStartDate(weekId: string, startDate: string): Promise<void>
@@ -147,6 +152,18 @@ function freezeFinishedWeeks({ dishes, ingredients, weeks }: Working, today: str
         dishes: usedDishes,
         ingredients: [...ingredients.values()].filter((i) => ingredientIds.has(i.id)),
       },
+    })
+  }
+}
+
+/** 作らないことにした作り置きを、どの週の献立からも外す */
+function dropBatchMeals(weeks: Map<string, Week>, batchIds: Set<string>) {
+  for (const week of [...weeks.values()]) {
+    if (!batchMealsOf(week).some((m) => batchIds.has(m.batchId))) continue
+    weeks.set(week.id, {
+      ...week,
+      batchMeals: batchMealsOf(week).filter((m) => !batchIds.has(m.batchId)),
+      updatedAt: new Date().toISOString(),
     })
   }
 }
@@ -238,12 +255,24 @@ export async function openRepository(
     })
   }
 
+  /** 変えてよい週を取り出す。終わった週は変えられない */
+  function openWeek(weeks: Map<string, Week>, weekId: string): Week {
+    const week = weeks.get(weekId)
+    if (!week) throw new PlanError('この週は見つかりませんでした')
+    if (isFinished(week, getToday())) throw new PlanError('終わった週は変更できません')
+    return week
+  }
+
+  function checkDate(startDate: string, date: string) {
+    if (!weekDates(startDate).includes(date)) {
+      throw new PlanError('この日は、今の7日間に入っていません。閉じて選び直してください')
+    }
+  }
+
   /** 週を変える。終わった週は変えられない */
   function writeWeek(weekId: string, change: (week: Week, all: Week[]) => Week): Promise<void> {
     return write(({ weeks }) => {
-      const week = weeks.get(weekId)
-      if (!week) throw new PlanError('この週は見つかりませんでした')
-      if (isFinished(week, getToday())) throw new PlanError('終わった週は変更できません')
+      const week = openWeek(weeks, weekId)
       weeks.set(weekId, {
         ...change(week, [...weeks.values()]),
         updatedAt: new Date().toISOString(),
@@ -339,8 +368,10 @@ export async function openRepository(
       return writeDishes(({ dishes, weeks }) => {
         dishes.delete(id)
         const today = getToday()
+        const dropped = new Set<string>()
         for (const week of [...weeks.values()]) {
           if (isFinished(week, today) || !usesDish(week, id)) continue
+          for (const b of batchesOf(week)) if (b.dishId === id) dropped.add(b.id)
           weeks.set(week.id, {
             ...week,
             meals: week.meals.filter((m) => m.dishId !== id),
@@ -348,15 +379,14 @@ export async function openRepository(
             updatedAt: new Date().toISOString(),
           })
         }
+        dropBatchMeals(weeks, dropped)
       })
     },
 
     addMeal(startDate, date, dishId) {
       return write(({ dishes, weeks }) => {
         if (!dishes.has(dishId)) throw new PlanError('この料理は削除されています')
-        if (!weekDates(startDate).includes(date)) {
-          throw new PlanError('この日は、今の7日間に入っていません。閉じて選び直してください')
-        }
+        checkDate(startDate, date)
         return changeWeekFrom(weeks, startDate, (week) => {
           // 同じ日に同じ料理は1つだけ。量は人数で変える
           if (week.meals.some((m) => m.date === date && m.dishId === dishId)) return week
@@ -399,9 +429,40 @@ export async function openRepository(
     },
 
     removeBatch(weekId, batchId) {
+      return write(({ weeks }) => {
+        const week = openWeek(weeks, weekId)
+        if (!batchesOf(week).some((b) => b.id === batchId)) return
+        weeks.set(weekId, {
+          ...week,
+          batches: batchesOf(week).filter((b) => b.id !== batchId),
+          updatedAt: new Date().toISOString(),
+        })
+        dropBatchMeals(weeks, new Set([batchId]))
+      })
+    },
+
+    addBatchMeal(startDate, date, batchId) {
+      return write(({ weeks }) => {
+        const madeIn = [...weeks.values()].find((w) => batchesOf(w).some((b) => b.id === batchId))
+        if (!madeIn || madeIn.startDate > startDate) {
+          throw new PlanError('この作り置きは見つかりませんでした')
+        }
+        if (batchesOf(madeIn).some((b) => b.id === batchId && b.eaten)) {
+          throw new PlanError('この作り置きは、もう食べきっています')
+        }
+        checkDate(startDate, date)
+        return changeWeekFrom(weeks, startDate, (week) => {
+          const batchMeals = batchMealsOf(week)
+          if (batchMeals.some((m) => m.date === date && m.batchId === batchId)) return week
+          return { ...week, batchMeals: [...batchMeals, { id: newId(), date, batchId }] }
+        })
+      })
+    },
+
+    removeBatchMeal(weekId, batchMealId) {
       return writeWeek(weekId, (week) => ({
         ...week,
-        batches: batchesOf(week).filter((b) => b.id !== batchId),
+        batchMeals: batchMealsOf(week).filter((m) => m.id !== batchMealId),
       }))
     },
 

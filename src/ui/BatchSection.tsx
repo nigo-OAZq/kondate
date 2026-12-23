@@ -1,16 +1,14 @@
-import type { Batch } from '../domain/types'
-import { formatDate, type Leftover } from '../domain/week'
+import { formatDate, type MadeBatch } from '../domain/week'
 
 interface Props {
   /** この週に作る分 */
-  batches: (Batch & { name: string })[]
+  batches: MadeBatch[]
   /** 前の週に作った残り */
-  leftovers: Leftover[]
+  leftovers: MadeBatch[]
   finished: boolean
   onPick(): void
   onRemove(batchId: string): void
-  onSetEaten(batchId: string, eaten: boolean): void
-  onFinishLeftover(leftover: Leftover): void
+  onSetEaten(batch: MadeBatch, eaten: boolean): void
 }
 
 export function BatchSection({
@@ -20,7 +18,6 @@ export function BatchSection({
   onPick,
   onRemove,
   onSetEaten,
-  onFinishLeftover,
 }: Props) {
   return (
     <section className="batches" aria-label="作り置き">
@@ -38,31 +35,34 @@ export function BatchSection({
       )}
       {batches.length > 0 && (
         <ul className="meals">
-          {batches.map(({ id, name, eaten }) => (
-            <li key={id} className="meal">
-              <span className="meal-name">{name}</span>
-              <span className="batch-actions">
-                {eaten && <span className="eaten-mark">食べきった</span>}
-                <button
-                  type="button"
-                  aria-label={eaten ? `${name}を食べきる前に戻す` : `${name}を食べきった`}
-                  onClick={() => onSetEaten(id, !eaten)}
-                >
-                  {eaten ? '戻す' : '食べきった'}
-                </button>
-                {!finished && (
+          {batches.map((batch) => {
+            const { id, name, eaten } = batch
+            return (
+              <li key={id} className="meal">
+                <span className="meal-name">{name}</span>
+                <span className="batch-actions">
+                  {eaten && <span className="eaten-mark">食べきった</span>}
                   <button
                     type="button"
-                    className="remove"
-                    aria-label={`${name}を作り置きから外す`}
-                    onClick={() => onRemove(id)}
+                    aria-label={eaten ? `${name}を食べきる前に戻す` : `${name}を食べきった`}
+                    onClick={() => onSetEaten(batch, !eaten)}
                   >
-                    ×
+                    {eaten ? '戻す' : '食べきった'}
                   </button>
-                )}
-              </span>
-            </li>
-          ))}
+                  {!finished && (
+                    <button
+                      type="button"
+                      className="remove"
+                      aria-label={`${name}を作り置きから外す`}
+                      onClick={() => onRemove(id)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              </li>
+            )
+          })}
         </ul>
       )}
       {leftovers.length > 0 && (
@@ -70,7 +70,7 @@ export function BatchSection({
           <h4>残ってる作り置き</h4>
           <ul className="meals" aria-label="残ってる作り置き">
             {leftovers.map((leftover) => (
-              <li key={leftover.batchId} className="meal">
+              <li key={leftover.id} className="meal">
                 <span className="meal-name">
                   {leftover.name}
                   <span className="made-in">{formatDate(leftover.weekStart)}からの週の分</span>
@@ -79,7 +79,7 @@ export function BatchSection({
                   <button
                     type="button"
                     aria-label={`${formatDate(leftover.weekStart)}からの週の${leftover.name}を食べきった`}
-                    onClick={() => onFinishLeftover(leftover)}
+                    onClick={() => onSetEaten(leftover, true)}
                   >
                     食べきった
                   </button>

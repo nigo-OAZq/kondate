@@ -340,7 +340,7 @@ button:disabled {
   background: var(--surface);
 }
 
-.meal > span:last-child {
+.meal > span:last-child:not(.meal-name) {
   flex: none;
   padding-right: 8px;
 }
@@ -568,6 +568,12 @@ button:disabled {
   justify-content: space-between;
   padding: 16px 0 12px;
   background: var(--surface);
+}
+
+.picker-group {
+  margin: 12px 0 4px;
+  color: var(--muted);
+  font-size: 14px;
 }
 
 .picker-list li {

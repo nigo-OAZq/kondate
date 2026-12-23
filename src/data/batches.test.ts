@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
 import { buildLines, checkState, formatLine } from '../domain/shopping'
 import type { Dish } from '../domain/types'
-import { isPlanned, leftoversAt, materialsOfWeek } from '../domain/week'
+import { allBatches, isPlanned, leftoversAt, materialsOfWeek } from '../domain/week'
 import { openRepository, type Repository } from './repository'
 
 const FIRST = '2026-12-27'
@@ -52,7 +52,7 @@ const list = async (startDate: string) =>
   (await linesAt(startDate)).map((l) => `${l.name} ${formatLine(l)}`)
 async function leftovers(startDate: string) {
   const data = await repo.load()
-  return leftoversAt(startDate, data.weeks, data, today).map((l) => `${l.weekStart} ${l.name}`)
+  return leftoversAt(startDate, allBatches(data.weeks, data, today)).map((l) => `${l.weekStart} ${l.name}`)
 }
 
 describe('作り置き枠', () => {
@@ -138,6 +138,82 @@ describe('残ってる作り置き', () => {
     const id = await repo.addBatch(FIRST, salad.id)
     await expect(repo.setEaten(id, 'x', true)).rejects.toThrow('見つかりません')
     await expect(repo.setEaten('x', 'x', true)).rejects.toThrow('見つかりません')
+  })
+})
+
+describe('作り置きを日付の献立に入れる', () => {
+  const daysAt = async (startDate: string) =>
+    ((await weekAt(startDate)).batchMeals ?? []).map((m) => m.date)
+
+  it('同じ週でも次の週でも、何日に入れても材料は増えない。普通に選ぶと増える', async () => {
+    await repo.addBatch(FIRST, salad.id)
+    const { id } = await batchAt(FIRST)
+    await Promise.all([repo.addBatchMeal(FIRST, FIRST, id), repo.addBatchMeal(FIRST, FIRST, id)])
+    await repo.addBatchMeal(FIRST, '2026-12-28', id)
+    await repo.addBatchMeal(SECOND, SECOND, id)
+    expect(await daysAt(FIRST)).toEqual([FIRST, '2026-12-28'])
+    expect(await daysAt(SECOND)).toEqual([SECOND])
+    expect(await list(FIRST)).toEqual(['テスト芋 3個', 'テスト塩 適量'])
+    expect(await list(SECOND)).toEqual([])
+    await repo.addMeal(SECOND, SECOND, salad.id)
+    expect(await list(SECOND)).toEqual(['テスト芋 1.5個', 'テスト塩 適量'])
+  })
+  it('食べきっても日付には残り、新しくは入れられない。日付からだけ外せる', async () => {
+    const weekId = await repo.addBatch(FIRST, salad.id)
+    const { id } = await batchAt(FIRST)
+    await repo.addBatchMeal(FIRST, FIRST, id)
+    await repo.setEaten(weekId, id, true)
+    expect(await daysAt(FIRST)).toEqual([FIRST])
+    await expect(repo.addBatchMeal(FIRST, '2026-12-28', id)).rejects.toThrow('食べきって')
+    await repo.removeBatchMeal(weekId, (await weekAt(FIRST)).batchMeals![0]!.id)
+    expect(await daysAt(FIRST)).toEqual([])
+    expect((await weekAt(FIRST)).batches).toHaveLength(1)
+  })
+  it.each(['枠から外す', '料理を削除する'])('%sと、後の週の日付からも外れる', async (how) => {
+    const weekId = await repo.addBatch(FIRST, salad.id)
+    const { id } = await batchAt(FIRST)
+    await repo.addBatchMeal(FIRST, FIRST, id)
+    await repo.addBatchMeal(SECOND, SECOND, id)
+    if (how === '枠から外す') await repo.removeBatch(weekId, id)
+    else await repo.deleteDish(salad.id)
+    expect([await daysAt(FIRST), await daysAt(SECOND)]).toEqual([[], []])
+  })
+  it('終わった週に作った残りは、料理を削除しても日付に残る', async () => {
+    await repo.addBatch(FIRST, salad.id)
+    await repo.addBatchMeal(SECOND, SECOND, (await batchAt(FIRST)).id)
+    today = SECOND
+    await repo.deleteDish(salad.id)
+    expect(await daysAt(SECOND)).toEqual([SECOND])
+    const data = await repo.load()
+    expect(allBatches(data.weeks, data, today)[0]!.name).toBe('ポテサラ')
+  })
+  it('作る前の週、7日間の外、終わった週には入れられない', async () => {
+    await repo.addBatch(SECOND, salad.id)
+    const { id } = await batchAt(SECOND)
+    await expect(repo.addBatchMeal(FIRST, FIRST, id)).rejects.toThrow('見つかりません')
+    await expect(repo.addBatchMeal(SECOND, FIRST, id)).rejects.toThrow('7日間')
+    today = THIRD
+    await expect(repo.addBatchMeal(SECOND, SECOND, id)).rejects.toThrow('終わった週')
+  })
+  it('食べる週が作る週より前になる開始日には、どちらの週からも変えられない', async () => {
+    const making = await repo.addBatch(FIRST, salad.id)
+    const eating = await repo.addBatchMeal(SECOND, SECOND, (await batchAt(FIRST)).id)
+    await expect(repo.changeStartDate(making, THIRD)).rejects.toThrow('作る週より前')
+    await expect(repo.changeStartDate(eating, '2026-12-20')).rejects.toThrow('作る週より前')
+    await repo.changeStartDate(eating, THIRD)
+    await repo.removeBatchMeal(eating, (await weekAt(THIRD)).batchMeals![0]!.id)
+    await repo.changeStartDate(eating, '2026-12-20')
+    expect(await weekAt('2026-12-20')).toBeDefined()
+  })
+  it('書き出して読み込むと元に戻り、作り置きのない日付は断る', async () => {
+    await repo.addBatch(FIRST, salad.id)
+    await repo.addBatchMeal(SECOND, SECOND, (await batchAt(FIRST)).id)
+    const before = await repo.exportAll()
+    const text = toBackupText(before)
+    expect(parseBackup(text).data).toEqual(before)
+    const file = JSON.parse(text)
+    for (const w of file.data.weeks) delete w.batches
+    expect(() => parseBackup(JSON.stringify(file))).toThrow('壊れている')
   })
 })
 

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import {
   MAX_SERVINGS,
-  batchesOf,
+  allBatches,
+  batchMealsOf,
   formatDate,
   leftoversAt,
   materialsOfWeek,
@@ -9,6 +10,7 @@ import {
   weekDates,
 } from '../domain/week'
 import { BatchSection } from './BatchSection'
+import { ConfirmDialog } from './ConfirmDialog'
 import { DishPicker } from './DishPicker'
 import { StartDateDialog } from './StartDateDialog'
 import { WeekNav } from './WeekNav'
@@ -21,14 +23,32 @@ export function WeekView(props: WeekScreenProps) {
   const { saved, startDate, finished, failure, clearFailure, select, pin, run } = week
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
+  const [removingBatch, setRemovingBatch] = useState<string>()
   const [changingStart, setChangingStart] = useState(false)
 
   const dates = weekDates(startDate)
   const { dishes } = saved ? materialsOfWeek(saved, data, today) : data
   const dishById = new Map(dishes.map((d) => [d.id, d]))
   const meals = saved?.meals ?? []
-  const batches = batchesOf(saved)
-  const hiddenCount = meals.filter((m) => !dates.includes(m.date)).length
+  const batchMeals = batchMealsOf(saved)
+  const made = allBatches(weeks, data, today)
+  const madeById = new Map(made.map((b) => [b.id, b]))
+  const batches = made.filter((b) => b.weekId === saved?.id)
+  const leftovers = leftoversAt(startDate, made)
+  const hiddenCount = [...meals, ...batchMeals].filter((m) => !dates.includes(m.date)).length
+  /** その日に選べる作り置き。食べきった分は、もう入れてある日にだけ外せるように出す */
+  const batchChoices = (date: string) => {
+    const chosen = new Set(batchMeals.filter((m) => m.date === date).map((m) => m.batchId))
+    const usable = new Set([...batches.filter((b) => !b.eaten), ...leftovers].map((b) => b.id))
+    return made
+      .filter((b) => chosen.has(b.id) || usable.has(b.id))
+      .map((b) => ({
+        id: b.id,
+        name: b.name,
+        madeIn: b.weekId === saved?.id ? 'この週の分' : `${formatDate(b.weekStart)}からの週の分`,
+        chosen: chosen.has(b.id),
+      }))
+  }
 
   const toggleDish = (date: string, dishId: string) =>
     run(() => {
@@ -38,12 +58,28 @@ export function WeekView(props: WeekScreenProps) {
         : repository.addMeal(startDate, date, dishId)
     })
 
-  const toggleBatch = (dishId: string) =>
+  const removeBatch = (batchId: string) => {
+    if (saved) void run(() => repository.removeBatch(saved.id, batchId))
+  }
+  /** 日付に入れてある作り置きは、確認してから外す */
+  const askRemoveBatch = (batchId: string) => {
+    if (weeks.some((w) => batchMealsOf(w).some((m) => m.batchId === batchId))) {
+      setRemovingBatch(batchId)
+    } else removeBatch(batchId)
+  }
+
+  const toggleBatch = (dishId: string) => {
+    const batch = batches.find((b) => b.dishId === dishId)
+    if (batch) askRemoveBatch(batch.id)
+    else void run(() => repository.addBatch(startDate, dishId))
+  }
+
+  const toggleBatchMeal = (date: string, batchId: string) =>
     run(() => {
-      const batch = batches.find((b) => b.dishId === dishId)
-      return saved && batch
-        ? repository.removeBatch(saved.id, batch.id)
-        : repository.addBatch(startDate, dishId)
+      const meal = batchMeals.find((m) => m.date === date && m.batchId === batchId)
+      return saved && meal
+        ? repository.removeBatchMeal(saved.id, meal.id)
+        : repository.addBatchMeal(startDate, date, batchId)
     })
 
   return (
@@ -82,27 +118,24 @@ export function WeekView(props: WeekScreenProps) {
       )}
 
       <BatchSection
-        batches={batches.map((b) => ({ ...b, name: dishById.get(b.dishId)?.name ?? '' }))}
-        leftovers={leftoversAt(startDate, weeks, data, today)}
+        batches={batches}
+        leftovers={leftovers}
         finished={finished}
         onPick={() => {
           pin()
           setPickingBatch(true)
         }}
-        onRemove={(batchId) => {
-          if (saved) void run(() => repository.removeBatch(saved.id, batchId))
-        }}
-        onSetEaten={(batchId, eaten) => {
-          if (saved) void run(() => repository.setEaten(saved.id, batchId, eaten))
-        }}
-        onFinishLeftover={({ weekId, batchId }) =>
-          void run(() => repository.setEaten(weekId, batchId, true))
+        onRemove={askRemoveBatch}
+        onSetEaten={({ weekId, id }, eaten) =>
+          void run(() => repository.setEaten(weekId, id, eaten))
         }
       />
 
       <ul className="days">
         {dates.map((date) => {
           const dayMeals = meals.filter((m) => m.date === date)
+          const dayBatches = batchMeals.filter((m) => m.date === date)
+          const empty = dayMeals.length + dayBatches.length === 0
           return (
             <li key={date} className="day" aria-label={formatDate(date)}>
               <div className="day-head">
@@ -123,9 +156,34 @@ export function WeekView(props: WeekScreenProps) {
                   </button>
                 )}
               </div>
-              {finished && dayMeals.length === 0 && <p className="hint">なし</p>}
-              {dayMeals.length > 0 && (
+              {finished && empty && <p className="hint">なし</p>}
+              {!empty && (
                 <ul className="meals">
+                  {dayBatches.map((meal) => {
+                    const name = madeById.get(meal.batchId)?.name ?? ''
+                    return (
+                      <li key={meal.id} className="meal">
+                        <span className="meal-name">
+                          {name}
+                          <span className="made-in">作り置き</span>
+                        </span>
+                        {!finished && saved && (
+                          <span className="stepper">
+                            <button
+                              type="button"
+                              className="remove"
+                              aria-label={`${formatDate(date)}から作り置きの${name}を外す`}
+                              onClick={() =>
+                                void run(() => repository.removeBatchMeal(saved.id, meal.id))
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        )}
+                      </li>
+                    )
+                  })}
                   {dayMeals.map((meal) => {
                     const name = dishById.get(meal.dishId)?.name ?? ''
                     return (
@@ -180,6 +238,8 @@ export function WeekView(props: WeekScreenProps) {
         <DishPicker
           title={`${formatDate(pickingDate)}の料理`}
           dishes={data.dishes}
+          batches={batchChoices(pickingDate)}
+          onToggleBatch={(batchId) => void toggleBatchMeal(pickingDate, batchId)}
           chosenIds={new Set(meals.filter((m) => m.date === pickingDate).map((m) => m.dishId))}
           failure={failure}
           onToggle={(dishId) => void toggleDish(pickingDate, dishId)}
@@ -195,10 +255,21 @@ export function WeekView(props: WeekScreenProps) {
           dishes={data.dishes}
           chosenIds={new Set(batches.map((b) => b.dishId))}
           failure={failure}
-          onToggle={(dishId) => void toggleBatch(dishId)}
+          onToggle={toggleBatch}
           onClose={() => {
             clearFailure()
             setPickingBatch(false)
+          }}
+        />
+      )}
+      {removingBatch && (
+        <ConfirmDialog
+          message={`「${madeById.get(removingBatch)?.name ?? ''}」は日付の献立にも入れてあります。作り置きから外すと、そちらからも外れます。`}
+          confirmLabel="外す"
+          onClose={() => setRemovingBatch(undefined)}
+          onConfirm={() => {
+            setRemovingBatch(undefined)
+            removeBatch(removingBatch)
           }}
         />
       )}

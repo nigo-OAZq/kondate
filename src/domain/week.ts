@@ -1,4 +1,4 @@
-import type { Batch, Dish, Ingredient, Week } from './types'
+import type { Batch, BatchMeal, Dish, Ingredient, Week } from './types'
 
 /** 日付は 'YYYY-MM-DD' の文字列で扱う。文字列のまま前後を比べられる。 */
 export const DAYS_IN_WEEK = 7
@@ -51,6 +51,17 @@ function findOverlap(startDate: string, weeks: Week[], selfId?: string): Week | 
   )
 }
 
+/** self の開始日を変えると、作る前の週に作り置きを食べることになるか */
+function eatsBeforeMade(startDate: string, self: Week, weeks: Week[]): boolean {
+  const eats = (eater: Week, maker: Week) =>
+    batchMealsOf(eater).some((m) => batchesOf(maker).some((b) => b.id === m.batchId))
+  return weeks.some(
+    (w) =>
+      w.id !== self.id &&
+      ((w.startDate < startDate && eats(w, self)) || (startDate < w.startDate && eats(self, w))),
+  )
+}
+
 /** 開始日にできない理由。問題なければ null */
 export function startDateProblem(
   startDate: string,
@@ -63,6 +74,10 @@ export function startDateProblem(
   const other = findOverlap(startDate, weeks, selfId)
   if (other) {
     return `${formatDate(other.startDate)}〜${formatDate(weekEnd(other.startDate))}の献立と日付が重なります`
+  }
+  const self = weeks.find((w) => w.id === selfId)
+  if (self && eatsBeforeMade(startDate, self, weeks)) {
+    return '作り置きを食べる週が、作る週より前になってしまいます。先に日付の献立から外してください'
   }
   return null
 }
@@ -102,6 +117,8 @@ export function materialsOfWeek(
 /** 作り置きに対応する前の週や、まだ保存していない週は、中身が空 */
 export const batchesOf = (week: Week | undefined): Batch[] => week?.batches ?? []
 
+export const batchMealsOf = (week: Week | undefined): BatchMeal[] => week?.batchMeals ?? []
+
 /** その週の献立か作り置きで使っているか */
 export const usesDish = (week: Week, dishId: string): boolean =>
   week.meals.some((m) => m.dishId === dishId) ||
@@ -112,33 +129,31 @@ export function isPlanned(dishId: string, weeks: Week[], today: string): boolean
   return weeks.some((w) => !isFinished(w, today) && usesDish(w, dishId))
 }
 
-/** 前の週に作って、まだ食べきっていない作り置き */
-export interface Leftover {
+/** 作り置きを、作った週と料理名も合わせて見せるための形 */
+export interface MadeBatch extends Batch {
   /** 作った週 */
   weekId: string
   weekStart: string
-  batchId: string
   name: string
 }
 
-/** startDate の週から見た「残ってる作り置き」。weeks は開始日順で、結果も古い順 */
-export function leftoversAt(
-  startDate: string,
+/** 全部の週の作り置き。weeks は開始日順で、結果も古い順。料理名は作った週の内容から取る */
+export function allBatches(
   weeks: Week[],
   live: { dishes: Dish[]; ingredients: Ingredient[] },
   today: string,
-): Leftover[] {
-  return weeks
-    .filter((w) => w.startDate < startDate)
-    .flatMap((week) => {
-      const { dishes } = materialsOfWeek(week, live, today)
-      return batchesOf(week)
-        .filter((b) => !b.eaten)
-        .map((b) => ({
-          weekId: week.id,
-          weekStart: week.startDate,
-          batchId: b.id,
-          name: dishes.find((d) => d.id === b.dishId)?.name ?? '',
-        }))
-    })
+): MadeBatch[] {
+  return weeks.flatMap((week) => {
+    const { dishes } = materialsOfWeek(week, live, today)
+    return batchesOf(week).map((b) => ({
+      ...b,
+      weekId: week.id,
+      weekStart: week.startDate,
+      name: dishes.find((d) => d.id === b.dishId)?.name ?? '',
+    }))
+  })
 }
+
+/** startDate の週から見た「残ってる作り置き」。前の週に作って、まだ食べきっていない分 */
+export const leftoversAt = (startDate: string, batches: MadeBatch[]): MadeBatch[] =>
+  batches.filter((b) => b.weekStart < startDate && !b.eaten)

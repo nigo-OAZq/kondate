@@ -95,7 +95,22 @@ const isShopping = (v: unknown) =>
   ) &&
   isUnique(v.extras, 'id')
 
-function isWeek(week: Fields, dishes: Fields[]): boolean {
+/** 前の週の作り置きも献立に入るので、週の一覧全体で照らし合わせる */
+function isWeeks(weeks: unknown, dishes: Fields[]): boolean {
+  if (!isListOf(weeks, (w) => w.batches === undefined || isListOf(w.batches, () => true))) {
+    return false
+  }
+  const batches = weeks.flatMap((w) => (w.batches ?? []) as Fields[])
+  const batchIds = new Set(batches.map((b) => b.id))
+  return (
+    isUnique(batches, 'id') &&
+    isUnique(weeks, 'id') &&
+    isUnique(weeks, 'startDate') &&
+    weeks.every((w) => isWeek(w, dishes, batchIds))
+  )
+}
+
+function isWeek(week: Fields, dishes: Fields[], batchIds: Set<unknown>): boolean {
   const { snapshot } = week
   if (snapshot !== undefined) {
     if (!isObject(snapshot) || !isMaterials(snapshot.dishes, snapshot.ingredients)) return false
@@ -121,8 +136,13 @@ function isWeek(week: Fields, dishes: Fields[]): boolean {
           typeof b.eaten === 'boolean' &&
           isText(b.updatedAt),
       ) &&
-        isUnique(week.batches, 'id') &&
-        isUnique(week.batches, 'dishId')))
+        isUnique(week.batches, 'dishId'))) &&
+    (week.batchMeals === undefined ||
+      (isListOf(
+        week.batchMeals,
+        (m) => isFilled(m.id) && isDay(m.date) && batchIds.has(m.batchId),
+      ) &&
+        isUnique(week.batchMeals, 'id')))
   )
 }
 
@@ -153,9 +173,7 @@ export function parseBackup(text: string): Backup {
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||
     !isMaterials(data.dishes, data.ingredients) ||
-    !isListOf(data.weeks, (w) => isWeek(w, data.dishes as Fields[])) ||
-    !isUnique(data.weeks, 'id') ||
-    !isUnique(data.weeks, 'startDate') ||
+    !isWeeks(data.weeks, data.dishes as Fields[]) ||
     !isListOf(data.settings, isSetting) ||
     !isUnique(data.settings, 'id')
   ) {

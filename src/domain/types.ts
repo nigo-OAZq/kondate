@@ -57,6 +57,14 @@ export interface Batch {
   updatedAt: string
 }
 
+/** 作り置きを食べる日。前の週に作った分も入る。材料は作る週に買うので、ここでは数えない */
+export interface BatchMeal {
+  id: string
+  /** YYYY-MM-DD */
+  date: string
+  batchId: string
+}
+
 /** 献立から計算した行に付けたチェック */
 export interface Check {
   name: string
@@ -92,6 +100,8 @@ export interface Week {
   meals: Meal[]
   /** この週に作る作り置き。作り置きに対応する前の週にはない */
   batches?: Batch[]
+  /** この週の献立に入れた作り置き */
+  batchMeals?: BatchMeal[]
   /** 買い物リストに付けた印と、手で足した物。リスト自体は献立から毎回計算する */
   shopping?: Shopping
   /** 終わった週の、当時の料理と材料。後の編集や削除の影響を受けないように残す */

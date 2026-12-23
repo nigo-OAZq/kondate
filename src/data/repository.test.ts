@@ -57,7 +57,7 @@ describe('定番の料理', () => {
   it('全部消しても、開き直して復活しない', async () => {
     for (const d of (await repo.load()).dishes) await repo.deleteDish(d.id)
     await reopen()
-    expect(await repo.load()).toEqual({ dishes: [], ingredients: [] })
+    expect(await repo.load()).toEqual({ dishes: [], ingredients: [], weeks: [] })
   })
 })
 

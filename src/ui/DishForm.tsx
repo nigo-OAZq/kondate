@@ -24,6 +24,8 @@ interface Props {
   /** 新規のときは undefined */
   dish?: Dish
   ingredients: Ingredient[]
+  /** 今の週か先の週の献立で使っているか */
+  planned: boolean
   onSave(draft: DishDraft): Promise<void>
   onDelete?: () => Promise<void>
   onCancel(): void
@@ -60,7 +62,7 @@ function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormVa
   }
 }
 
-export function DishForm({ dish, ingredients, onSave, onDelete, onCancel }: Props) {
+export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCancel }: Props) {
   const [initial] = useState(() => toFormValues(dish, ingredients))
   const [values, setValues] = useState(initial)
   const [errors, setErrors] = useState<FormErrors>({ rows: {} })
@@ -263,7 +265,11 @@ export function DishForm({ dish, ingredients, onSave, onDelete, onCancel }: Prop
 
       {asking === 'delete' && onDelete && (
         <ConfirmDialog
-          message={`「${dish?.name}」を削除しますか？ 元には戻せません。`}
+          message={
+            planned
+              ? `「${dish?.name}」は献立で使っています。削除すると、今の週と先の週の献立からも外れます。元には戻せません。`
+              : `「${dish?.name}」を削除しますか？ 元には戻せません。`
+          }
           confirmLabel="削除する"
           onClose={() => setAsking(undefined)}
           onConfirm={() => {

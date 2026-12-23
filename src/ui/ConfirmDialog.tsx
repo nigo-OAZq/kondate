@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { Modal } from './Modal'
 
 interface Props {
   message: string
@@ -15,22 +15,8 @@ export function ConfirmDialog({
   onConfirm,
   onClose,
 }: Props) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const dialog = ref.current
-    dialog?.showModal()
-    return () => dialog?.close()
-  }, [])
-
   return (
-    <dialog
-      ref={ref}
-      aria-label={message}
-      onCancel={(event) => {
-        event.preventDefault()
-        onClose()
-      }}
-    >
+    <Modal label={message} onClose={onClose}>
       <p>{message}</p>
       <div className="dialog-actions">
         <button type="button" onClick={onClose}>
@@ -40,6 +26,6 @@ export function ConfirmDialog({
           {confirmLabel}
         </button>
       </div>
-    </dialog>
+    </Modal>
   )
 }

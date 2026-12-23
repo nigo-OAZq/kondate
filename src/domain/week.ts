@@ -1,0 +1,87 @@
+import type { Dish, Week } from './types'
+
+/** 日付は 'YYYY-MM-DD' の文字列で扱う。文字列のまま前後を比べられる。 */
+export const DAYS_IN_WEEK = 7
+export const DEFAULT_SERVINGS = 2
+export const MAX_SERVINGS = 99
+
+const pad = (n: number, length = 2) => String(n).padStart(length, '0')
+const toUtc = (date: string) => new Date(`${date}T00:00:00Z`)
+
+/** 端末の時計での今日 */
+export function localToday(now = new Date()): string {
+  return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+export function addDays(date: string, days: number): string {
+  const d = toUtc(date)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+export function weekDates(startDate: string): string[] {
+  return Array.from({ length: DAYS_IN_WEEK }, (_, i) => addDays(startDate, i))
+}
+
+export const weekEnd = (startDate: string) => addDays(startDate, DAYS_IN_WEEK - 1)
+
+export function formatDate(date: string): string {
+  const d = toUtc(date)
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${'日月火水木金土'[d.getUTCDay()]})`
+}
+
+/** 7日間がすべて過ぎた週か。過ぎた週は変更できない。 */
+export function isFinished(week: { startDate: string }, today: string): boolean {
+  return weekEnd(week.startDate) < today
+}
+
+function findOverlap(startDate: string, weeks: Week[], selfId?: string): Week | undefined {
+  return weeks.find(
+    (w) =>
+      w.id !== selfId &&
+      w.startDate <= weekEnd(startDate) &&
+      startDate <= weekEnd(w.startDate),
+  )
+}
+
+/** 開始日にできない理由。問題なければ null */
+export function startDateProblem(
+  startDate: string,
+  weeks: Week[],
+  today: string,
+  selfId?: string,
+): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(toUtc(startDate).getTime())) {
+    return '日付を選んでください'
+  }
+  if (isFinished({ startDate }, today)) return '7日間がすべて過ぎてしまう日は選べません'
+  const other = findOverlap(startDate, weeks, selfId)
+  if (other) {
+    return `${formatDate(other.startDate)}〜${formatDate(weekEnd(other.startDate))}の献立と日付が重なります`
+  }
+  return null
+}
+
+/** 新しい週の開始日。次の日曜（当日が日曜なら当日）で、埋まっていればその週の翌日。 */
+export function defaultStartDate(weeks: Week[], today: string): string {
+  let start = addDays(today, (7 - toUtc(today).getUTCDay()) % 7)
+  for (let other = findOverlap(start, weeks); other; other = findOverlap(start, weeks)) {
+    start = addDays(other.startDate, DAYS_IN_WEEK)
+  }
+  return start
+}
+
+/** 最初に見せる週。今日を含む週、なければ一番近い先の週。weeks は開始日順 */
+export function initialWeek(weeks: Week[], today: string): Week | undefined {
+  return weeks.find((w) => !isFinished(w, today))
+}
+
+/** その週で見せる料理。終わった週は、当時の内容が残っていればそれを使う。 */
+export function dishesOfWeek(week: Week, dishes: Dish[], today: string): Dish[] {
+  return isFinished(week, today) && week.snapshot ? week.snapshot.dishes : dishes
+}
+
+/** 今の週か先の週で使っているか */
+export function isPlanned(dishId: string, weeks: Week[], today: string): boolean {
+  return weeks.some((w) => !isFinished(w, today) && w.meals.some((m) => m.dishId === dishId))
+}

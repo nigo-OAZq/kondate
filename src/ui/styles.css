@@ -242,3 +242,168 @@ dialog p {
   justify-content: flex-end;
   gap: 8px;
 }
+
+.with-tabs {
+  padding-bottom: calc(56px + env(safe-area-inset-bottom));
+}
+
+.tabs {
+  position: fixed;
+  inset: auto 0 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.tabs button {
+  min-height: 56px;
+  border: 0;
+  border-top: 3px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+}
+
+.tabs [aria-current] {
+  border-top-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.week-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.week-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+
+.week-head h2,
+.picker-head h2 {
+  margin: 0;
+}
+
+.days,
+.meals,
+.picker-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.day {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.day h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.today {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+}
+
+.meal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.meal > span:last-child {
+  flex: none;
+  padding-right: 8px;
+}
+
+.meal-name {
+  min-width: 0;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.meal > .stepper {
+  display: flex;
+  align-items: center;
+  padding: 0;
+}
+
+.stepper button {
+  width: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+}
+
+.servings-value {
+  min-width: 48px;
+  font-size: 14px;
+  text-align: center;
+}
+
+.picker {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0 20px 20px;
+}
+
+.picker-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 0 12px;
+  background: var(--surface);
+}
+
+.picker-list li {
+  border-top: 1px solid var(--line);
+}
+
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.picker-item input {
+  flex: none;
+  width: 22px;
+  min-height: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}

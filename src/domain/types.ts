@@ -40,6 +40,26 @@ export interface Dish {
   updatedAt: string
 }
 
+export interface Meal {
+  id: string
+  /** YYYY-MM-DD */
+  date: string
+  dishId: string
+  servings: number
+}
+
+export interface Week {
+  id: string
+  /** YYYY-MM-DD */
+  startDate: string
+  /** 開始日を変えて7日間から外れた日の料理も、消さずに持っておく */
+  meals: Meal[]
+  /** 終わった週の、当時の料理と材料。後の編集や削除の影響を受けないように残す */
+  snapshot?: { dishes: Dish[]; ingredients: Ingredient[] }
+  createdAt: string
+  updatedAt: string
+}
+
 /** 保存前の料理。材料はIDではなく名前で持つ。 */
 export interface DishDraft {
   /** 新規のときは undefined */

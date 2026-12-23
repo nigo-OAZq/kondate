@@ -251,7 +251,7 @@ dialog p {
   position: fixed;
   inset: auto 0 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   padding-bottom: env(safe-area-inset-bottom);
   border-top: 1px solid var(--line);
   background: var(--surface);
@@ -369,6 +369,45 @@ button:disabled {
   min-width: 48px;
   font-size: 14px;
   text-align: center;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: calc(6px + env(safe-area-inset-top)) 16px 6px;
+  background: #fff3d6;
+  font-size: 14px;
+}
+
+.banner button {
+  flex: none;
+}
+
+.done {
+  margin: 0;
+  color: var(--accent);
+}
+
+.setting h2 {
+  margin-top: 24px;
+}
+
+.setting:first-of-type h2 {
+  margin-top: 0;
+}
+
+.setting button {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.setting ol {
+  margin: 8px 0;
+  padding-left: 1.5em;
 }
 
 .left {

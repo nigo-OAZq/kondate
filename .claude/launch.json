@@ -12,6 +12,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--", "--port", "5180", "--strictPort", "--host", "0.0.0.0"],
       "port": 5180
+    },
+    {
+      "name": "kondate-build",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["exec", "--", "vite", "preview", "--port", "5181", "--strictPort", "--base", "/kondate/"],
+      "port": 5181
     }
   ]
 }

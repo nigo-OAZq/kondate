@@ -4,20 +4,24 @@ import type { Dish } from '../domain/types'
 import { hasJustFinished, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
+import { SettingsView } from './SettingsView'
 import { ShoppingView } from './ShoppingView'
 import { WeekView } from './WeekView'
+import { isIosBrowser } from './device'
 import type { Selection, WeekScreenProps } from './useSelectedWeek'
 
 type View =
   | { name: 'week' }
   | { name: 'shopping' }
   | { name: 'dishes' }
+  | { name: 'settings' }
   | { name: 'form'; dish?: Dish }
 
 const TABS = [
   { name: 'week', label: '献立' },
   { name: 'shopping', label: '買い物' },
   { name: 'dishes', label: '料理' },
+  { name: 'settings', label: '設定' },
 ] as const
 
 export function App({ repository: opening }: { repository: Promise<Repository> }) {
@@ -28,6 +32,7 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
   const [selection, setSelection] = useState<Selection>()
   // 見ている週が終わって次へ進んだ回数。画面を作り直し、前の週のダイアログを閉じるために使う
   const [advanced, setAdvanced] = useState(0)
+  const [iosBrowser] = useState(isIosBrowser)
   const latest = useRef<{ today?: string; selection?: Selection }>({})
 
   const select = useCallback((next: Selection | undefined) => {
@@ -137,6 +142,14 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
 
   return (
     <div className="with-tabs">
+      {iosBrowser && view.name !== 'settings' && (
+        <p className="banner">
+          ホーム画面に追加して使ってください。
+          <button type="button" onClick={() => show({ name: 'settings' })}>
+            やり方
+          </button>
+        </p>
+      )}
       {view.name === 'week' && <WeekView key={advanced} {...weekProps} />}
       {view.name === 'shopping' && <ShoppingView key={advanced} {...weekProps} />}
       {view.name === 'dishes' && (
@@ -145,6 +158,18 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
           ingredients={data.ingredients}
           onAdd={() => show({ name: 'form' })}
           onEdit={(dish) => show({ name: 'form', dish })}
+        />
+      )}
+      {view.name === 'settings' && (
+        <SettingsView
+          data={data}
+          repository={repository}
+          onReplaced={() => {
+            // 前のデータの週を選んだままにせず、開いた直後と同じ状態から始める
+            latest.current.today = undefined
+            select(undefined)
+            return reload()
+          }}
         />
       )}
       <nav className="tabs" aria-label="画面の切り替え">

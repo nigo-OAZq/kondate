@@ -1,0 +1,153 @@
+import { SECTIONS, type AllData } from './types'
+import { MAX_SERVINGS, isValidDate } from './week'
+
+const APP = 'kondate'
+const FORMAT = 1
+
+export interface Backup {
+  app: typeof APP
+  format: number
+  exportedAt: string
+  data: AllData
+}
+
+/** そのまま画面に出せる理由を持つエラー */
+export class BackupError extends Error {}
+
+export function toBackupText(data: AllData, now = new Date()): string {
+  const backup: Backup = { app: APP, format: FORMAT, exportedAt: now.toISOString(), data }
+  return JSON.stringify(backup)
+}
+
+type Fields = Record<string, unknown>
+
+const isObject = (v: unknown): v is Fields =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+const isText = (v: unknown): v is string => typeof v === 'string'
+const isFilled = (v: unknown): v is string => isText(v) && v !== ''
+const isAmount = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0
+const isDay = (v: unknown) => isText(v) && isValidDate(v)
+const isSection = (v: unknown) => SECTIONS.some((s) => s.id === v)
+const isServings = (v: unknown) =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_SERVINGS
+
+/** 全部の要素が条件に合う配列か */
+const isListOf = (v: unknown, check: (item: Fields) => boolean): v is Fields[] =>
+  Array.isArray(v) && v.every((item) => isObject(item) && check(item))
+
+const isUnique = (items: Fields[], key: string) =>
+  new Set(items.map((i) => i[key])).size === items.length
+
+const isQuantity = (v: unknown) =>
+  isObject(v) &&
+  (v.kind === 'number' ? isAmount(v.value) && isText(v.unit) : v.kind === 'text' && isFilled(v.text))
+
+/** 料理と材料の組。料理が使う材料は、必ず中にそろっていること */
+function isMaterials(dishes: unknown, ingredients: unknown): boolean {
+  if (
+    !isListOf(
+      ingredients,
+      (i) => isFilled(i.id) && isFilled(i.name) && isSection(i.section) && isText(i.updatedAt),
+    ) ||
+    !isUnique(ingredients, 'id') ||
+    !isUnique(ingredients, 'name')
+  ) {
+    return false
+  }
+  const ids = new Set(ingredients.map((i) => i.id))
+  return (
+    isListOf(
+      dishes,
+      (d) =>
+        isFilled(d.id) &&
+        isFilled(d.name) &&
+        isServings(d.servings) &&
+        isText(d.createdAt) &&
+        isText(d.updatedAt) &&
+        isListOf(
+          d.items,
+          (i) => isFilled(i.id) && ids.has(i.ingredientId) && isQuantity(i.quantity),
+        ),
+    ) && isUnique(dishes, 'id')
+  )
+}
+
+const isShopping = (v: unknown) =>
+  isObject(v) &&
+  isListOf(
+    v.checks,
+    (c) =>
+      isFilled(c.name) &&
+      (c.unit === null ? c.amount === null : isText(c.unit) && isAmount(c.amount)),
+  ) &&
+  Array.isArray(v.atHome) &&
+  v.atHome.every(isFilled) &&
+  isListOf(
+    v.extras,
+    (e) =>
+      isFilled(e.id) &&
+      isFilled(e.name) &&
+      isText(e.amount) &&
+      isSection(e.section) &&
+      typeof e.checked === 'boolean' &&
+      isText(e.updatedAt),
+  ) &&
+  isUnique(v.extras, 'id')
+
+function isWeek(week: Fields, dishes: Fields[]): boolean {
+  const { snapshot } = week
+  if (snapshot !== undefined) {
+    if (!isObject(snapshot) || !isMaterials(snapshot.dishes, snapshot.ingredients)) return false
+  }
+  const known = new Set([...dishes, ...((snapshot?.dishes ?? []) as Fields[])].map((d) => d.id))
+  return (
+    isFilled(week.id) &&
+    isDay(week.startDate) &&
+    isText(week.createdAt) &&
+    isText(week.updatedAt) &&
+    (week.shopping === undefined || isShopping(week.shopping)) &&
+    isListOf(
+      week.meals,
+      (m) => isFilled(m.id) && isDay(m.date) && known.has(m.dishId) && isServings(m.servings),
+    ) &&
+    isUnique(week.meals, 'id')
+  )
+}
+
+const isSetting = (s: Fields) =>
+  isText(s.updatedAt) &&
+  (s.id === 'sectionOrder'
+    ? Array.isArray(s.order) && s.order.every(isSection)
+    : s.id === 'lastWeek' && isFilled(s.weekId))
+
+/** ファイルの中身を調べる。少しでもおかしければ BackupError を投げ、何も読み込ませない */
+export function parseBackup(text: string): Backup {
+  let file: unknown
+  try {
+    file = JSON.parse(text)
+  } catch {
+    file = undefined
+  }
+  if (!isObject(file) || file.app !== APP) {
+    throw new BackupError('このアプリで書き出したファイルではありません')
+  }
+  if (typeof file.format === 'number' && file.format > FORMAT) {
+    throw new BackupError('新しい版のアプリで書き出したファイルです。先にアプリを新しくしてください')
+  }
+  const { data } = file
+  if (
+    file.format !== FORMAT ||
+    !isText(file.exportedAt) ||
+    Number.isNaN(Date.parse(file.exportedAt)) ||
+    !isObject(data) ||
+    !isMaterials(data.dishes, data.ingredients) ||
+    !isListOf(data.weeks, (w) => isWeek(w, data.dishes as Fields[])) ||
+    !isUnique(data.weeks, 'id') ||
+    !isUnique(data.weeks, 'startDate') ||
+    !isListOf(data.settings, isSetting) ||
+    !isUnique(data.settings, 'id')
+  ) {
+    throw new BackupError('ファイルが壊れているため、読み込めません')
+  }
+  return file as unknown as Backup
+}

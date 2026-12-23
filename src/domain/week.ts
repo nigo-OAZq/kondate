@@ -19,6 +19,13 @@ export function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+/** 実在する YYYY-MM-DD か。2月31日などは違う */
+export function isValidDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+  const d = toUtc(date)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date
+}
+
 export function weekDates(startDate: string): string[] {
   return Array.from({ length: DAYS_IN_WEEK }, (_, i) => addDays(startDate, i))
 }
@@ -51,9 +58,7 @@ export function startDateProblem(
   today: string,
   selfId?: string,
 ): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(toUtc(startDate).getTime())) {
-    return '日付を選んでください'
-  }
+  if (!isValidDate(startDate)) return '日付を選んでください'
   if (isFinished({ startDate }, today)) return '7日間がすべて過ぎてしまう日は選べません'
   const other = findOverlap(startDate, weeks, selfId)
   if (other) {

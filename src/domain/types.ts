@@ -89,6 +89,19 @@ export interface Week {
   updatedAt: string
 }
 
+export type Setting =
+  | { id: 'sectionOrder'; order: SectionId[]; updatedAt: string }
+  /** 最後に見ていた週 */
+  | { id: 'lastWeek'; weekId: string; updatedAt: string }
+
+/** 保存している全データ。書き出しと読み込みで使う */
+export interface AllData {
+  dishes: Dish[]
+  ingredients: Ingredient[]
+  weeks: Week[]
+  settings: Setting[]
+}
+
 /** 保存前の料理。材料はIDではなく名前で持つ。 */
 export interface DishDraft {
   /** 新規のときは undefined */

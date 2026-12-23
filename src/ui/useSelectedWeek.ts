@@ -50,12 +50,14 @@ export function useSelectedWeek({
     weeks.find((w) =>
       selection.kind === 'week' ? w.id === selection.id : w.startDate === selection.startDate,
     )
-  // 保存しないまま7日間が過ぎた新しい週は、もう作れないので選び直す
-  const expired = selection?.kind === 'new' && !selected && isFinished(selection, today)
-  const saved = !selection || expired ? initialWeek(weeks, today) : selected
+  // 選び直すのは、別のタブの読み込みで週がなくなったときと、
+  // 保存しないまま7日間が過ぎて、新しい週をもう作れないとき
+  const lost =
+    selection && !selected && (selection.kind === 'week' || isFinished(selection, today))
+  const saved = !selection || lost ? initialWeek(weeks, today) : selected
   const startDate =
     saved?.startDate ??
-    (selection?.kind === 'new' && !expired
+    (selection?.kind === 'new' && !lost
       ? selection.startDate
       : defaultStartDate(weeks, today))
 

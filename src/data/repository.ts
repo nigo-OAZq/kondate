@@ -9,12 +9,14 @@ import {
   type ShoppingLine,
 } from '../domain/shopping'
 import type {
+  AllData,
   Dish,
   DishDraft,
   ExtraItem,
   Ingredient,
   Meal,
   SectionId,
+  Setting,
   Shopping,
   Week,
 } from '../domain/types'
@@ -68,26 +70,17 @@ export interface Repository {
   moveSection(id: SectionId, step: -1 | 1): Promise<void>
   /** 最後に見ていた週として覚える。終わった週なら何もしない */
   rememberWeek(weekId: string): Promise<void>
+  exportAll(): Promise<AllData>
+  /** 今のデータを全部消して置き換える。途中で失敗したら元のまま */
+  replaceAll(data: AllData): Promise<void>
   close(): void
-}
-
-interface SectionOrderSetting {
-  id: 'sectionOrder'
-  order: SectionId[]
-  updatedAt: string
-}
-
-interface LastWeekSetting {
-  id: 'lastWeek'
-  weekId: string
-  updatedAt: string
 }
 
 interface Schema extends DBSchema {
   dishes: { key: string; value: Dish }
   ingredients: { key: string; value: Ingredient }
   weeks: { key: string; value: Week }
-  settings: { key: string; value: SectionOrderSetting | LastWeekSetting }
+  settings: { key: string; value: Setting }
 }
 
 const STORES = ['dishes', 'ingredients', 'weeks'] as const
@@ -460,6 +453,34 @@ export async function openRepository(
         await tx.objectStore('settings').put({ id: 'lastWeek', weekId, updatedAt })
       }
       await tx.done
+    },
+
+    async exportAll() {
+      const tx = db.transaction([...STORES, 'settings'] as const)
+      const [dishes, ingredients, weeks, settings] = await Promise.all([
+        tx.objectStore('dishes').getAll(),
+        tx.objectStore('ingredients').getAll(),
+        tx.objectStore('weeks').getAll(),
+        tx.objectStore('settings').getAll(),
+      ])
+      return { dishes, ingredients, weeks, settings }
+    },
+
+    async replaceAll(data) {
+      const tx = db.transaction([...STORES, 'settings'] as const, 'readwrite')
+      const pending: Promise<unknown>[] = []
+      try {
+        for (const name of tx.objectStoreNames) pending.push(tx.objectStore(name).clear())
+        for (const d of data.dishes) pending.push(tx.objectStore('dishes').put(d))
+        for (const i of data.ingredients) pending.push(tx.objectStore('ingredients').put(i))
+        for (const w of data.weeks) pending.push(tx.objectStore('weeks').put(w))
+        for (const s of data.settings) pending.push(tx.objectStore('settings').put(s))
+      } catch (error) {
+        tx.abort()
+        await Promise.allSettled([...pending, tx.done])
+        throw error
+      }
+      await Promise.all([...pending, tx.done])
     },
 
     close() {

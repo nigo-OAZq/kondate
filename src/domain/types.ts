@@ -48,12 +48,41 @@ export interface Meal {
   servings: number
 }
 
+/** 献立から計算した行に付けたチェック */
+export interface Check {
+  name: string
+  /** null は「適量」の行 */
+  unit: string | null
+  /** チェックしたときの必要量。後で増えたかどうかを、これと比べる */
+  amount: number | null
+}
+
+/** 手で足した物 */
+export interface ExtraItem {
+  id: string
+  name: string
+  /** 「2個」など自由に書く。空でもよい */
+  amount: string
+  section: SectionId
+  checked: boolean
+  updatedAt: string
+}
+
+export interface Shopping {
+  checks: Check[]
+  /** 「家にある」にした材料名 */
+  atHome: string[]
+  extras: ExtraItem[]
+}
+
 export interface Week {
   id: string
   /** YYYY-MM-DD */
   startDate: string
   /** 開始日を変えて7日間から外れた日の料理も、消さずに持っておく */
   meals: Meal[]
+  /** 買い物リストに付けた印と、手で足した物。リスト自体は献立から毎回計算する */
+  shopping?: Shopping
   /** 終わった週の、当時の料理と材料。後の編集や削除の影響を受けないように残す */
   snapshot?: { dishes: Dish[]; ingredients: Ingredient[] }
   createdAt: string

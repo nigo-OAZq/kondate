@@ -1,7 +1,23 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { normalizeText } from '../domain/dishForm'
 import { newId } from '../domain/id'
-import type { Dish, DishDraft, Ingredient, Meal, Week } from '../domain/types'
+import {
+  completeSectionOrder,
+  isSameLine,
+  moveInOrder,
+  shoppingOf,
+  type ShoppingLine,
+} from '../domain/shopping'
+import type {
+  Dish,
+  DishDraft,
+  ExtraItem,
+  Ingredient,
+  Meal,
+  SectionId,
+  Shopping,
+  Week,
+} from '../domain/types'
 import {
   DEFAULT_SERVINGS,
   MAX_SERVINGS,
@@ -17,6 +33,7 @@ export interface Data {
   ingredients: Ingredient[]
   /** 開始日順 */
   weeks: Week[]
+  sectionOrder: SectionId[]
 }
 
 /** そのまま画面に出せる理由を持つエラー */
@@ -36,13 +53,31 @@ export interface Repository {
   removeMeal(weekId: string, mealId: string): Promise<void>
   changeServings(weekId: string, mealId: string, delta: number): Promise<void>
   changeStartDate(weekId: string, startDate: string): Promise<void>
+  /** line は画面に出ている行。そのときの量も一緒に覚える */
+  setChecked(weekId: string, line: ShoppingLine, checked: boolean): Promise<void>
+  setAtHome(weekId: string, name: string, atHome: boolean): Promise<void>
+  /** 手で足す。その開始日の週がなければ作る。週のIDを返す */
+  addExtra(
+    startDate: string,
+    item: Pick<ExtraItem, 'name' | 'amount' | 'section'>,
+  ): Promise<string>
+  setExtraChecked(weekId: string, extraId: string, checked: boolean): Promise<void>
+  removeExtra(weekId: string, extraId: string): Promise<void>
+  moveSection(id: SectionId, step: -1 | 1): Promise<void>
   close(): void
+}
+
+interface SectionOrderSetting {
+  id: 'sectionOrder'
+  order: SectionId[]
+  updatedAt: string
 }
 
 interface Schema extends DBSchema {
   dishes: { key: string; value: Dish }
   ingredients: { key: string; value: Ingredient }
   weeks: { key: string; value: Week }
+  settings: { key: string; value: SectionOrderSetting }
 }
 
 const STORES = ['dishes', 'ingredients', 'weeks'] as const
@@ -110,7 +145,7 @@ export async function openRepository(
   dbName = 'kondate',
   getToday: () => string = localToday,
 ): Promise<Repository> {
-  const db: IDBPDatabase<Schema> = await openDB<Schema>(dbName, 2, {
+  const db: IDBPDatabase<Schema> = await openDB<Schema>(dbName, 3, {
     upgrade(database, oldVersion, _newVersion, tx) {
       // データベースを初めて作るときだけ動く。だから消した定番は復活しない
       if (oldVersion < 1) {
@@ -121,6 +156,7 @@ export async function openRepository(
         for (const d of seed.dishes) void tx.objectStore('dishes').put(d)
       }
       if (oldVersion < 2) database.createObjectStore('weeks', { keyPath: 'id' })
+      if (oldVersion < 3) database.createObjectStore('settings', { keyPath: 'id' })
     },
     // 別のタブの新しい版が更新できるように、道を空ける
     blocking() {
@@ -205,17 +241,48 @@ export async function openRepository(
     })
   }
 
+  function writeShopping(
+    weekId: string,
+    change: (shopping: Shopping) => Partial<Shopping>,
+  ): Promise<void> {
+    return writeWeek(weekId, (week) => {
+      const shopping = shoppingOf(week)
+      return { ...week, shopping: { ...shopping, ...change(shopping) } }
+    })
+  }
+
+  /** その開始日の週を変える。まだなければ作る。週のIDを返す */
+  function changeWeekFrom(
+    weeks: Map<string, Week>,
+    startDate: string,
+    change: (week: Week) => Week,
+  ): string {
+    const today = getToday()
+    const now = new Date().toISOString()
+    const all = [...weeks.values()]
+    let week = all.find((w) => w.startDate === startDate)
+    if (!week) {
+      const problem = startDateProblem(startDate, all, today)
+      if (problem) throw new PlanError(problem)
+      week = { id: newId(), startDate, meals: [], createdAt: now, updatedAt: now }
+    }
+    if (isFinished(week, today)) throw new PlanError('終わった週は変更できません')
+    weeks.set(week.id, { ...change(week), updatedAt: now })
+    return week.id
+  }
+
   return {
     async load() {
-      const tx = db.transaction(STORES)
-      const [dishes, ingredients, weeks] = await Promise.all([
+      const tx = db.transaction([...STORES, 'settings'] as const)
+      const [dishes, ingredients, weeks, setting] = await Promise.all([
         tx.objectStore('dishes').getAll(),
         tx.objectStore('ingredients').getAll(),
         tx.objectStore('weeks').getAll(),
+        tx.objectStore('settings').get('sectionOrder'),
       ])
       dishes.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
       weeks.sort((a, b) => (a.startDate < b.startDate ? -1 : 1))
-      return { dishes, ingredients, weeks }
+      return { dishes, ingredients, weeks, sectionOrder: completeSectionOrder(setting?.order) }
     },
 
     saveDish(draft) {
@@ -270,23 +337,12 @@ export async function openRepository(
         if (!weekDates(startDate).includes(date)) {
           throw new PlanError('この日は、今の7日間に入っていません。閉じて選び直してください')
         }
-        const today = getToday()
-        const now = new Date().toISOString()
-        const all = [...weeks.values()]
-        let week = all.find((w) => w.startDate === startDate)
-        if (!week) {
-          const problem = startDateProblem(startDate, all, today)
-          if (problem) throw new PlanError(problem)
-          week = { id: newId(), startDate, meals: [], createdAt: now, updatedAt: now }
-        }
-        if (isFinished(week, today)) throw new PlanError('終わった週は変更できません')
-        // 同じ日に同じ料理は1つだけ。量は人数で変える
-        if (!week.meals.some((m) => m.date === date && m.dishId === dishId)) {
+        return changeWeekFrom(weeks, startDate, (week) => {
+          // 同じ日に同じ料理は1つだけ。量は人数で変える
+          if (week.meals.some((m) => m.date === date && m.dishId === dishId)) return week
           const meal: Meal = { id: newId(), date, dishId, servings: DEFAULT_SERVINGS }
-          week = { ...week, meals: [...week.meals, meal], updatedAt: now }
-        }
-        weeks.set(week.id, week)
-        return week.id
+          return { ...week, meals: [...week.meals, meal] }
+        })
       })
     },
 
@@ -314,6 +370,66 @@ export async function openRepository(
         if (problem) throw new PlanError(problem)
         return { ...week, startDate }
       })
+    },
+
+    setChecked(weekId, line, checked) {
+      return writeShopping(weekId, ({ checks }) => {
+        const others = checks.filter((c) => !isSameLine(c, line))
+        const check = {
+          name: line.name,
+          unit: line.measure?.unit ?? null,
+          amount: line.measure?.amount ?? null,
+        }
+        return { checks: checked ? [...others, check] : others }
+      })
+    },
+
+    setAtHome(weekId, name, atHome) {
+      return writeShopping(weekId, (shopping) => {
+        const others = shopping.atHome.filter((n) => n !== name)
+        return { atHome: atHome ? [...others, name] : others }
+      })
+    },
+
+    addExtra(startDate, item) {
+      const extra: ExtraItem = {
+        id: newId(),
+        name: item.name.trim(),
+        amount: item.amount.trim(),
+        section: item.section,
+        checked: false,
+        updatedAt: new Date().toISOString(),
+      }
+      return write(({ weeks }) =>
+        changeWeekFrom(weeks, startDate, (week) => {
+          const shopping = shoppingOf(week)
+          return { ...week, shopping: { ...shopping, extras: [...shopping.extras, extra] } }
+        }),
+      )
+    },
+
+    setExtraChecked(weekId, extraId, checked) {
+      return writeShopping(weekId, ({ extras }) => ({
+        extras: extras.map((e) =>
+          e.id === extraId ? { ...e, checked, updatedAt: new Date().toISOString() } : e,
+        ),
+      }))
+    },
+
+    removeExtra(weekId, extraId) {
+      return writeShopping(weekId, ({ extras }) => ({
+        extras: extras.filter((e) => e.id !== extraId),
+      }))
+    },
+
+    async moveSection(id, step) {
+      const tx = db.transaction('settings', 'readwrite')
+      const saved = await tx.store.get('sectionOrder')
+      const order = moveInOrder(completeSectionOrder(saved?.order), id, step)
+      await Promise.all([
+        tx.store.put({ id: 'sectionOrder', order, updatedAt: new Date().toISOString() }),
+        tx.done,
+      ])
     },
 
     close() {

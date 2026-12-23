@@ -4,9 +4,21 @@ import type { Dish } from '../domain/types'
 import { isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
-import { WeekView, type Selection } from './WeekView'
+import { ShoppingView } from './ShoppingView'
+import { WeekView } from './WeekView'
+import type { Selection, WeekScreenProps } from './useSelectedWeek'
 
-type View = { name: 'week' } | { name: 'dishes' } | { name: 'form'; dish?: Dish }
+type View =
+  | { name: 'week' }
+  | { name: 'shopping' }
+  | { name: 'dishes' }
+  | { name: 'form'; dish?: Dish }
+
+const TABS = [
+  { name: 'week', label: '献立' },
+  { name: 'shopping', label: '買い物' },
+  { name: 'dishes', label: '料理' },
+] as const
 
 export function App({ repository: opening }: { repository: Promise<Repository> }) {
   // today も一緒に持ち、日付をまたいで画面に戻ったときに更新する
@@ -83,18 +95,20 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
     )
   }
 
+  const weekProps: WeekScreenProps = {
+    data,
+    today,
+    repository,
+    selection,
+    onSelect: setSelection,
+    onChanged: reload,
+  }
+
   return (
     <div className="with-tabs">
-      {view.name === 'week' ? (
-        <WeekView
-          data={data}
-          today={today}
-          repository={repository}
-          selection={selection}
-          onSelect={setSelection}
-          onChanged={reload}
-        />
-      ) : (
+      {view.name === 'week' && <WeekView {...weekProps} />}
+      {view.name === 'shopping' && <ShoppingView {...weekProps} />}
+      {view.name === 'dishes' && (
         <DishList
           dishes={data.dishes}
           ingredients={data.ingredients}
@@ -103,20 +117,16 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
         />
       )}
       <nav className="tabs" aria-label="画面の切り替え">
-        <button
-          type="button"
-          aria-current={view.name === 'week' ? 'page' : undefined}
-          onClick={() => show({ name: 'week' })}
-        >
-          献立
-        </button>
-        <button
-          type="button"
-          aria-current={view.name === 'dishes' ? 'page' : undefined}
-          onClick={() => show({ name: 'dishes' })}
-        >
-          料理
-        </button>
+        {TABS.map((tab) => (
+          <button
+            key={tab.name}
+            type="button"
+            aria-current={view.name === tab.name ? 'page' : undefined}
+            onClick={() => show({ name: tab.name })}
+          >
+            {tab.label}
+          </button>
+        ))}
       </nav>
     </div>
   )

@@ -1,89 +1,29 @@
 import { useState } from 'react'
-import { PlanError, type Data, type Repository } from '../data/repository'
 import {
   MAX_SERVINGS,
-  defaultStartDate,
-  dishesOfWeek,
   formatDate,
-  initialWeek,
-  isFinished,
+  materialsOfWeek,
   startDateProblem,
   weekDates,
-  weekEnd,
 } from '../domain/week'
 import { DishPicker } from './DishPicker'
 import { StartDateDialog } from './StartDateDialog'
+import { WeekNav } from './WeekNav'
+import { useSelectedWeek, type WeekScreenProps } from './useSelectedWeek'
 
-/** 見ている週。new は、まだ料理を選んでおらず保存していない週 */
-export type Selection = { kind: 'week'; id: string } | { kind: 'new'; startDate: string }
-
-interface Props {
-  data: Data
-  today: string
-  repository: Repository
-  /** 未選択なら、今の週か先の週を見せる */
-  selection: Selection | undefined
-  onSelect(selection: Selection): void
-  onChanged(): Promise<void>
-}
-
-export function WeekView({ data, today, repository, selection, onSelect, onChanged }: Props) {
+export function WeekView(props: WeekScreenProps) {
+  const { data, today, repository } = props
   const { weeks } = data
+  const week = useSelectedWeek(props)
+  const { saved, startDate, finished, failure, clearFailure, select, pin, run } = week
   const [pickingDate, setPickingDate] = useState<string>()
   const [changingStart, setChangingStart] = useState(false)
-  const [failure, setFailure] = useState('')
 
-  const selected =
-    selection &&
-    weeks.find((w) =>
-      selection.kind === 'week' ? w.id === selection.id : w.startDate === selection.startDate,
-    )
-  // 保存しないまま7日間が過ぎた新しい週は、もう作れないので選び直す
-  const expired = selection?.kind === 'new' && !selected && isFinished(selection, today)
-  const saved = !selection || expired ? initialWeek(weeks, today) : selected
-  const startDate =
-    saved?.startDate ??
-    (selection?.kind === 'new' && !expired
-      ? selection.startDate
-      : defaultStartDate(weeks, today))
-  const finished = isFinished({ startDate }, today)
   const dates = weekDates(startDate)
-  const dishById = new Map(
-    (saved ? dishesOfWeek(saved, data.dishes, today) : data.dishes).map((d) => [d.id, d]),
-  )
+  const { dishes } = saved ? materialsOfWeek(saved, data, today) : data
+  const dishById = new Map(dishes.map((d) => [d.id, d]))
   const meals = saved?.meals ?? []
   const hiddenCount = meals.filter((m) => !dates.includes(m.date)).length
-
-  const previous = weeks.findLast((w) => w.startDate < startDate)
-  const next = weeks.find((w) => w.startDate > startDate)
-
-  const select = (target: Selection) => {
-    setFailure('')
-    onSelect(target)
-  }
-
-  /**
-   * 今見ている週を選択として固定する。未選択のままだと、開始日を変えたり
-   * 日付をまたいだりしたときに、操作の途中で別の週に切り替わってしまう。
-   */
-  const pin = () => select(saved ? { kind: 'week', id: saved.id } : { kind: 'new', startDate })
-
-  /** action が週のIDを返したら、読み直した後でその週を選ぶ */
-  const run = async (action: () => Promise<string | void>) => {
-    setFailure('')
-    try {
-      const weekId = await action()
-      await onChanged()
-      if (weekId) onSelect({ kind: 'week', id: weekId })
-    } catch (error) {
-      console.error(error)
-      setFailure(
-        error instanceof PlanError
-          ? error.message
-          : '保存できませんでした。もう一度試してください。',
-      )
-    }
-  }
 
   const toggleDish = (date: string, dishId: string) =>
     run(() => {
@@ -99,46 +39,24 @@ export function WeekView({ data, today, repository, selection, onSelect, onChang
         <h1>献立</h1>
       </header>
 
-      <nav className="week-nav" aria-label="週の切り替え">
-        <button
-          type="button"
-          disabled={!previous}
-          onClick={() => previous && select({ kind: 'week', id: previous.id })}
-        >
-          前の週
-        </button>
-        {next ? (
-          <button type="button" onClick={() => select({ kind: 'week', id: next.id })}>
-            次の週
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={!saved}
-            onClick={() => select({ kind: 'new', startDate: defaultStartDate(weeks, today) })}
-          >
-            新しい週
-          </button>
-        )}
-      </nav>
-
-      <div className="week-head">
-        <h2>
-          {formatDate(startDate)}〜{formatDate(weekEnd(startDate))}
-        </h2>
-        {!finished && (
-          <button
-            type="button"
-            onClick={() => {
-              pin()
-              setChangingStart(true)
-            }}
-          >
-            開始日を変える
-          </button>
-        )}
-      </div>
-      {finished && <p className="hint">終わった週です。見るだけで、変更はできません。</p>}
+      <WeekNav
+        week={week}
+        weeks={weeks}
+        today={today}
+        action={
+          !finished && (
+            <button
+              type="button"
+              onClick={() => {
+                pin()
+                setChangingStart(true)
+              }}
+            >
+              開始日を変える
+            </button>
+          )
+        }
+      />
       {!finished && hiddenCount > 0 && (
         <p className="hint">
           この7日間から外れた料理が{hiddenCount}件あります。開始日を戻すと、また出てきます。
@@ -234,7 +152,7 @@ export function WeekView({ data, today, repository, selection, onSelect, onChang
           failure={failure}
           onToggle={(dishId) => void toggleDish(pickingDate, dishId)}
           onClose={() => {
-            setFailure('')
+            clearFailure()
             setPickingDate(undefined)
           }}
         />

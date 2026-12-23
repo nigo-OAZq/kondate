@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { openDB } from 'idb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Dish } from '../domain/types'
-import { dishesOfWeek } from '../domain/week'
+import { materialsOfWeek } from '../domain/week'
 import { openRepository, type Repository } from './repository'
 
 const START = '2026-12-27'
@@ -105,7 +105,7 @@ describe('終わった週', () => {
     await rename(curry, 'カレー改')
     let data = await repo.load()
     const nameIn = (i: number) =>
-      dishesOfWeek(data.weeks[i]!, data.dishes, today).find((d) => d.id === curry.id)?.name
+      materialsOfWeek(data.weeks[i]!, data, today).dishes.find((d) => d.id === curry.id)?.name
     expect([nameIn(0), nameIn(1)]).toEqual(['カレーライス', 'カレー改'])
 
     await repo.deleteDish(curry.id)

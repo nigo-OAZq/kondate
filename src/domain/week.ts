@@ -1,4 +1,4 @@
-import type { Dish, Week } from './types'
+import type { Dish, Ingredient, Week } from './types'
 
 /** 日付は 'YYYY-MM-DD' の文字列で扱う。文字列のまま前後を比べられる。 */
 export const DAYS_IN_WEEK = 7
@@ -76,9 +76,13 @@ export function initialWeek(weeks: Week[], today: string): Week | undefined {
   return weeks.find((w) => !isFinished(w, today))
 }
 
-/** その週で見せる料理。終わった週は、当時の内容が残っていればそれを使う。 */
-export function dishesOfWeek(week: Week, dishes: Dish[], today: string): Dish[] {
-  return isFinished(week, today) && week.snapshot ? week.snapshot.dishes : dishes
+/** その週で使う料理と材料。終わった週は、当時の内容が残っていればそれを使う。 */
+export function materialsOfWeek(
+  week: Week,
+  live: { dishes: Dish[]; ingredients: Ingredient[] },
+  today: string,
+): { dishes: Dish[]; ingredients: Ingredient[] } {
+  return isFinished(week, today) && week.snapshot ? week.snapshot : live
 }
 
 /** 今の週か先の週で使っているか */

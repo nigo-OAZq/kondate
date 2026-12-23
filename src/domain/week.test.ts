@@ -4,6 +4,7 @@ import {
   addDays,
   defaultStartDate,
   formatDate,
+  hasJustFinished,
   initialWeek,
   isFinished,
   localToday,
@@ -62,6 +63,12 @@ describe('終わった週', () => {
   it('最後の日の当日はまだ終わっておらず、翌日に終わる', () => {
     expect(isFinished(week('2026-12-20'), '2026-12-26')).toBe(false)
     expect(isFinished(week('2026-12-20'), '2026-12-27')).toBe(true)
+  })
+  it('見ている間に終わったかどうかが分かる。前から終わっていた週は違う', () => {
+    const w = week('2026-12-20')
+    expect(hasJustFinished(w, '2026-12-26', '2026-12-27')).toBe(true)
+    expect(hasJustFinished(w, '2026-12-25', '2026-12-26')).toBe(false)
+    expect(hasJustFinished(w, '2026-12-27', '2026-12-28')).toBe(false)
   })
   it('最初に見せるのは今の週。なければ先の週。終わった週だけなら無し', () => {
     const weeks = [week('2026-12-13'), week('2026-12-20'), week('2027-01-03')]

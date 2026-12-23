@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Data, Repository } from '../data/repository'
 import type { Dish } from '../domain/types'
-import { isPlanned, localToday } from '../domain/week'
+import { hasJustFinished, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
 import { ShoppingView } from './ShoppingView'
@@ -26,12 +26,34 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
   const [loadFailed, setLoadFailed] = useState(false)
   const [view, setView] = useState<View>({ name: 'week' })
   const [selection, setSelection] = useState<Selection>()
+  // 見ている週が終わって次へ進んだ回数。画面を作り直し、前の週のダイアログを閉じるために使う
+  const [advanced, setAdvanced] = useState(0)
+  const latest = useRef<{ today?: string; selection?: Selection }>({})
+
+  const select = useCallback((next: Selection | undefined) => {
+    latest.current.selection = next
+    setSelection(next)
+  }, [])
 
   const reload = useCallback(async () => {
     const repository = await opening
     const data = await repository.load()
-    setState({ repository, data, today: localToday() })
-  }, [opening])
+    const today = localToday()
+    const { today: previousToday, selection: current } = latest.current
+    latest.current.today = today
+    if (previousToday === undefined) {
+      // 開いた直後は、最後に見ていた週から始める
+      if (data.lastWeekId) select({ kind: 'week', id: data.lastWeekId })
+    } else if (current) {
+      // まだ保存していない新しい週も、終わったら同じように次へ進む
+      const week = current.kind === 'new' ? current : data.weeks.find((w) => w.id === current.id)
+      if (week && hasJustFinished(week, previousToday, today)) {
+        select(undefined)
+        setAdvanced((n) => n + 1)
+      }
+    }
+    setState({ repository, data, today })
+  }, [opening, select])
 
   useEffect(() => {
     reload().catch((error: unknown) => {
@@ -47,7 +69,12 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
     }
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
+    // 開いたまま日付をまたいだときも、終わった週から次へ進めるようにする
+    const timer = setInterval(() => {
+      if (latest.current.today && latest.current.today !== localToday()) refresh()
+    }, 30_000)
     return () => {
+      clearInterval(timer)
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
@@ -100,14 +127,18 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
     today,
     repository,
     selection,
-    onSelect: setSelection,
+    onSelect: (next) => {
+      select(next)
+      // 覚えられなくても操作は続けられるので、画面には出さない
+      if (next.kind === 'week') repository.rememberWeek(next.id).catch(console.error)
+    },
     onChanged: reload,
   }
 
   return (
     <div className="with-tabs">
-      {view.name === 'week' && <WeekView {...weekProps} />}
-      {view.name === 'shopping' && <ShoppingView {...weekProps} />}
+      {view.name === 'week' && <WeekView key={advanced} {...weekProps} />}
+      {view.name === 'shopping' && <ShoppingView key={advanced} {...weekProps} />}
       {view.name === 'dishes' && (
         <DishList
           dishes={data.dishes}

@@ -129,6 +129,39 @@ describe('終わった週', () => {
   })
 })
 
+describe('最後に見ていた週', () => {
+  it('開き直しても覚えていて、終わったら忘れる', async () => {
+    await repo.addMeal('2026-12-20', '2026-12-26', curry.id)
+    const next = await repo.addMeal(START, START, curry.id)
+    expect((await repo.load()).lastWeekId).toBeUndefined()
+    await repo.rememberWeek(next)
+    repo.close()
+    repo = await openRepository(dbName, () => today)
+    expect((await repo.load()).lastWeekId).toBe(next)
+    today = '2027-01-02'
+    expect((await repo.load()).lastWeekId).toBe(next)
+    today = '2027-01-03'
+    expect((await repo.load()).lastWeekId).toBeUndefined()
+  })
+  it('終わった週を見返しても、覚えている週は変わらない', async () => {
+    const past = await repo.addMeal('2026-12-20', '2026-12-20', curry.id)
+    const next = await repo.addMeal(START, START, curry.id)
+    today = START
+    await repo.rememberWeek(next)
+    await repo.rememberWeek(past)
+    await repo.rememberWeek('存在しない週')
+    expect((await repo.load()).lastWeekId).toBe(next)
+  })
+  it('売り場の順番の設定とは混ざらない', async () => {
+    const id = await repo.addMeal(START, START, curry.id)
+    await repo.rememberWeek(id)
+    await repo.moveSection('meat', -1)
+    const data = await repo.load()
+    expect(data.lastWeekId).toBe(id)
+    expect(data.sectionOrder[0]).toBe('meat')
+  })
+})
+
 describe('料理の削除', () => {
   it('範囲から外れて見えない日の分も含めて、献立から外す', async () => {
     const id = await repo.addMeal(START, START, curry.id)

@@ -34,6 +34,8 @@ export interface Data {
   /** 開始日順 */
   weeks: Week[]
   sectionOrder: SectionId[]
+  /** 最後に見ていた週。もう終わっていれば undefined */
+  lastWeekId: string | undefined
 }
 
 /** そのまま画面に出せる理由を持つエラー */
@@ -64,6 +66,8 @@ export interface Repository {
   setExtraChecked(weekId: string, extraId: string, checked: boolean): Promise<void>
   removeExtra(weekId: string, extraId: string): Promise<void>
   moveSection(id: SectionId, step: -1 | 1): Promise<void>
+  /** 最後に見ていた週として覚える。終わった週なら何もしない */
+  rememberWeek(weekId: string): Promise<void>
   close(): void
 }
 
@@ -73,11 +77,17 @@ interface SectionOrderSetting {
   updatedAt: string
 }
 
+interface LastWeekSetting {
+  id: 'lastWeek'
+  weekId: string
+  updatedAt: string
+}
+
 interface Schema extends DBSchema {
   dishes: { key: string; value: Dish }
   ingredients: { key: string; value: Ingredient }
   weeks: { key: string; value: Week }
-  settings: { key: string; value: SectionOrderSetting }
+  settings: { key: string; value: SectionOrderSetting | LastWeekSetting }
 }
 
 const STORES = ['dishes', 'ingredients', 'weeks'] as const
@@ -274,15 +284,24 @@ export async function openRepository(
   return {
     async load() {
       const tx = db.transaction([...STORES, 'settings'] as const)
-      const [dishes, ingredients, weeks, setting] = await Promise.all([
+      const [dishes, ingredients, weeks, settings] = await Promise.all([
         tx.objectStore('dishes').getAll(),
         tx.objectStore('ingredients').getAll(),
         tx.objectStore('weeks').getAll(),
-        tx.objectStore('settings').get('sectionOrder'),
+        tx.objectStore('settings').getAll(),
       ])
       dishes.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
       weeks.sort((a, b) => (a.startDate < b.startDate ? -1 : 1))
-      return { dishes, ingredients, weeks, sectionOrder: completeSectionOrder(setting?.order) }
+      const order = settings.find((s) => s.id === 'sectionOrder')?.order
+      const lastId = settings.find((s) => s.id === 'lastWeek')?.weekId
+      const today = getToday()
+      return {
+        dishes,
+        ingredients,
+        weeks,
+        sectionOrder: completeSectionOrder(order),
+        lastWeekId: weeks.find((w) => w.id === lastId && !isFinished(w, today))?.id,
+      }
     },
 
     saveDish(draft) {
@@ -425,11 +444,22 @@ export async function openRepository(
     async moveSection(id, step) {
       const tx = db.transaction('settings', 'readwrite')
       const saved = await tx.store.get('sectionOrder')
-      const order = moveInOrder(completeSectionOrder(saved?.order), id, step)
+      const current = completeSectionOrder(saved?.id === 'sectionOrder' ? saved.order : [])
+      const order = moveInOrder(current, id, step)
       await Promise.all([
         tx.store.put({ id: 'sectionOrder', order, updatedAt: new Date().toISOString() }),
         tx.done,
       ])
+    },
+
+    async rememberWeek(weekId) {
+      const tx = db.transaction(['weeks', 'settings'], 'readwrite')
+      const week = await tx.objectStore('weeks').get(weekId)
+      if (week && !isFinished(week, getToday())) {
+        const updatedAt = new Date().toISOString()
+        await tx.objectStore('settings').put({ id: 'lastWeek', weekId, updatedAt })
+      }
+      await tx.done
     },
 
     close() {

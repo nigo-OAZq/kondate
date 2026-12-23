@@ -76,6 +76,15 @@ export function initialWeek(weeks: Week[], today: string): Week | undefined {
   return weeks.find((w) => !isFinished(w, today))
 }
 
+/** 前に見ていた週が、その後の日付の変わり目で終わったか */
+export function hasJustFinished(
+  week: { startDate: string },
+  previousToday: string,
+  today: string,
+): boolean {
+  return !isFinished(week, previousToday) && isFinished(week, today)
+}
+
 /** その週で使う料理と材料。終わった週は、当時の内容が残っていればそれを使う。 */
 export function materialsOfWeek(
   week: Week,

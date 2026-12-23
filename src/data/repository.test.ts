@@ -1,0 +1,103 @@
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { DishDraft, SectionId } from '../domain/types'
+import { openRepository, type Repository } from './repository'
+import { SEED_DISHES, SEED_SECTIONS } from './seed'
+
+let dbName: string
+let repo: Repository
+
+beforeEach(async () => {
+  dbName = crypto.randomUUID()
+  repo = await openRepository(dbName)
+})
+afterEach(() => repo.close())
+
+/** アプリを閉じて開き直す */
+async function reopen() {
+  repo.close()
+  repo = await openRepository(dbName)
+}
+
+const draft = (name: string, items: [string, SectionId][], id?: string): DishDraft => ({
+  id,
+  name,
+  servings: 2,
+  items: items.map(([itemName, section]) => ({
+    name: itemName,
+    section,
+    quantity: { kind: 'number', value: 1, unit: '個' },
+  })),
+})
+
+const findDish = async (name: string) => (await repo.load()).dishes.find((d) => d.name === name)
+const findIngredient = async (name: string) =>
+  (await repo.load()).ingredients.filter((i) => i.name === name)
+
+describe('定番の料理', () => {
+  it('15品が、決めた順に、2人分で入っている', async () => {
+    const { dishes, ingredients } = await repo.load()
+    expect(dishes).toHaveLength(15)
+    expect(dishes.map((d) => d.name)).toEqual(SEED_DISHES.map((d) => d.name))
+    expect(dishes.every((d) => d.servings === 2)).toBe(true)
+    const ids = new Set(ingredients.map((i) => i.id))
+    expect(dishes.every((d) => d.items.every((i) => ids.has(i.ingredientId)))).toBe(true)
+  })
+  it('使われていない材料が混ざっていない', () => {
+    const used = new Set(SEED_DISHES.flatMap((d) => d.items.map((i) => i[0])))
+    expect(Object.keys(SEED_SECTIONS).filter((n) => !used.has(n))).toEqual([])
+  })
+  it('削除すると、開き直しても復活しない', async () => {
+    const curry = await findDish('カレーライス')
+    await repo.deleteDish(curry!.id)
+    await reopen()
+    expect(await findDish('カレーライス')).toBeUndefined()
+    expect((await repo.load()).dishes).toHaveLength(14)
+  })
+  it('全部消しても、開き直して復活しない', async () => {
+    for (const d of (await repo.load()).dishes) await repo.deleteDish(d.id)
+    await reopen()
+    expect(await repo.load()).toEqual({ dishes: [], ingredients: [] })
+  })
+})
+
+describe('追加と編集', () => {
+  it('追加した料理は、開き直しても残り、最後に並ぶ', async () => {
+    await repo.saveDish(draft('なす炒め', [['なす', 'produce']]))
+    await reopen()
+    const { dishes } = await repo.load()
+    expect(dishes).toHaveLength(16)
+    expect(dishes.at(-1)).toMatchObject({ name: 'なす炒め', servings: 2 })
+  })
+  it('編集しても、IDと並び順は変わらず、件数も増えない', async () => {
+    const before = await findDish('肉じゃが')
+    await repo.saveDish(draft('肉じゃが改', [['牛こま肉', 'meat']], before!.id))
+    await reopen()
+    const { dishes } = await repo.load()
+    expect(dishes).toHaveLength(15)
+    expect(dishes[1]).toMatchObject({ id: before!.id, name: '肉じゃが改' })
+    expect(dishes[1]!.items).toHaveLength(1)
+  })
+})
+
+describe('材料と売り場の共有', () => {
+  it('同じ名前の材料は1つだけで、売り場の変更がほかの料理にも効く', async () => {
+    const [before] = await findIngredient('豆腐')
+    await repo.saveDish(draft('湯豆腐', [['　豆腐 ', 'other']]))
+    const after = await findIngredient('豆腐')
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({ id: before!.id, section: 'other' })
+    const mapo = await findDish('麻婆豆腐')
+    expect(mapo!.items.some((i) => i.ingredientId === before!.id)).toBe(true)
+  })
+  it('1つの料理に同じ新しい材料が2行あっても、材料は1つ', async () => {
+    await repo.saveDish(draft('なす三昧', [['なす', 'produce'], ['なす', 'produce']]))
+    expect(await findIngredient('なす')).toHaveLength(1)
+  })
+  it('どの料理も使わなくなった材料だけが消える', async () => {
+    const curry = await findDish('カレーライス')
+    await repo.deleteDish(curry!.id)
+    expect(await findIngredient('カレールウ')).toHaveLength(0)
+    expect(await findIngredient('玉ねぎ')).toHaveLength(1)
+  })
+})

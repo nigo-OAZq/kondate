@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { normalizeText } from '../domain/dishForm'
+import { newId } from '../domain/id'
 import type { Dish, DishDraft, Ingredient } from '../domain/types'
 import { SEED_DISHES, SEED_SECTIONS } from './seed'
 
@@ -22,21 +23,21 @@ interface Schema extends DBSchema {
 function buildSeed(now: number): { dishes: Dish[]; ingredients: Ingredient[] } {
   const updatedAt = new Date(now).toISOString()
   const ingredients = Object.entries(SEED_SECTIONS).map(([name, section]) => ({
-    id: crypto.randomUUID(),
+    id: newId(),
     name,
     section,
     updatedAt,
   }))
   const idByName = new Map(ingredients.map((i) => [i.name, i.id]))
   const dishes = SEED_DISHES.map((dish, index): Dish => ({
-    id: crypto.randomUUID(),
+    id: newId(),
     name: dish.name,
     servings: 2,
     items: dish.items.map((item) => {
       const ingredientId = idByName.get(item[0])
       if (!ingredientId) throw new Error(`売り場が未定義の材料: ${item[0]}`)
       return {
-        id: crypto.randomUUID(),
+        id: newId(),
         ingredientId,
         quantity:
           item.length === 3
@@ -129,7 +130,7 @@ export async function openRepository(dbName = 'kondate'): Promise<Repository> {
           let ingredient = byName.get(name)
           if (!ingredient || ingredient.section !== item.section) {
             ingredient = {
-              id: ingredient?.id ?? crypto.randomUUID(),
+              id: ingredient?.id ?? newId(),
               name,
               section: item.section,
               updatedAt: now,
@@ -138,14 +139,14 @@ export async function openRepository(dbName = 'kondate'): Promise<Repository> {
             putIngredient(ingredient)
           }
           return {
-            id: crypto.randomUUID(),
+            id: newId(),
             ingredientId: ingredient.id,
             quantity: item.quantity,
           }
         })
         const existing = dishes.find((d) => d.id === draft.id)
         putDish({
-          id: draft.id ?? crypto.randomUUID(),
+          id: draft.id ?? newId(),
           name: draft.name,
           servings: draft.servings,
           items,

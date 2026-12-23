@@ -8,6 +8,7 @@ import {
   type FormRow,
   type FormValues,
 } from '../domain/dishForm'
+import { newId } from '../domain/id'
 import {
   SECTIONS,
   type Dish,
@@ -29,7 +30,7 @@ interface Props {
 }
 
 const emptyRow = (): FormRow => ({
-  key: crypto.randomUUID(),
+  key: newId(),
   name: '',
   amount: '',
   unit: '',

@@ -2,7 +2,8 @@ import { SECTIONS, type AllData } from './types'
 import { MAX_SERVINGS, isValidDate } from './week'
 
 const APP = 'kondate'
-const FORMAT = 1
+/** 2 で作り置きを追加した。1 のファイルは作り置きがないだけなので、そのまま読める */
+const FORMAT = 2
 
 export interface Backup {
   app: typeof APP
@@ -110,7 +111,18 @@ function isWeek(week: Fields, dishes: Fields[]): boolean {
       week.meals,
       (m) => isFilled(m.id) && isDay(m.date) && known.has(m.dishId) && isServings(m.servings),
     ) &&
-    isUnique(week.meals, 'id')
+    isUnique(week.meals, 'id') &&
+    (week.batches === undefined ||
+      (isListOf(
+        week.batches,
+        (b) =>
+          isFilled(b.id) &&
+          known.has(b.dishId) &&
+          typeof b.eaten === 'boolean' &&
+          isText(b.updatedAt),
+      ) &&
+        isUnique(week.batches, 'id') &&
+        isUnique(week.batches, 'dishId')))
   )
 }
 
@@ -136,7 +148,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    file.format !== FORMAT ||
+    (file.format !== 1 && file.format !== FORMAT) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||

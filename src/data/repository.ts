@@ -10,6 +10,7 @@ import {
 } from '../domain/shopping'
 import type {
   AllData,
+  Batch,
   Dish,
   DishDraft,
   ExtraItem,
@@ -23,9 +24,11 @@ import type {
 import {
   DEFAULT_SERVINGS,
   MAX_SERVINGS,
+  batchesOf,
   isFinished,
   localToday,
   startDateProblem,
+  usesDish,
   weekDates,
 } from '../domain/week'
 import { SEED_DISHES, SEED_SECTIONS } from './seed'
@@ -50,12 +53,17 @@ export class PlanError extends Error {}
 export interface Repository {
   load(): Promise<Data>
   saveDish(draft: DishDraft): Promise<void>
-  /** 今の週と先の週の献立からも外す */
+  /** 今の週と先の週の献立と作り置き枠からも外す */
   deleteDish(id: string): Promise<void>
   /** 献立に料理を足す。その開始日の週がなければ作る。週のIDを返す */
   addMeal(startDate: string, date: string, dishId: string): Promise<string>
   removeMeal(weekId: string, mealId: string): Promise<void>
   changeServings(weekId: string, mealId: string, delta: number): Promise<void>
+  /** 作り置き枠に料理を足す。その開始日の週がなければ作る。週のIDを返す */
+  addBatch(startDate: string, dishId: string): Promise<string>
+  removeBatch(weekId: string, batchId: string): Promise<void>
+  /** 作り置きを「食べきった」にする、または戻す。weekId は作った週。終わった週でもできる */
+  setEaten(weekId: string, batchId: string, eaten: boolean): Promise<void>
   changeStartDate(weekId: string, startDate: string): Promise<void>
   /** line は画面に出ている行。そのときの量も一緒に覚える */
   setChecked(weekId: string, line: ShoppingLine, checked: boolean): Promise<void>
@@ -131,8 +139,7 @@ interface Working {
 function freezeFinishedWeeks({ dishes, ingredients, weeks }: Working, today: string) {
   for (const week of weeks.values()) {
     if (week.snapshot || !isFinished(week, today)) continue
-    const dishIds = new Set(week.meals.map((m) => m.dishId))
-    const usedDishes = [...dishes.values()].filter((d) => dishIds.has(d.id))
+    const usedDishes = [...dishes.values()].filter((d) => usesDish(week, d.id))
     const ingredientIds = new Set(usedDishes.flatMap((d) => d.items.map((i) => i.ingredientId)))
     weeks.set(week.id, {
       ...week,
@@ -333,10 +340,11 @@ export async function openRepository(
         dishes.delete(id)
         const today = getToday()
         for (const week of [...weeks.values()]) {
-          if (isFinished(week, today) || !week.meals.some((m) => m.dishId === id)) continue
+          if (isFinished(week, today) || !usesDish(week, id)) continue
           weeks.set(week.id, {
             ...week,
             meals: week.meals.filter((m) => m.dishId !== id),
+            batches: batchesOf(week).filter((b) => b.dishId !== id),
             updatedAt: new Date().toISOString(),
           })
         }
@@ -374,6 +382,43 @@ export async function openRepository(
             : m,
         ),
       }))
+    },
+
+    addBatch(startDate, dishId) {
+      return write(({ dishes, weeks }) => {
+        if (!dishes.has(dishId)) throw new PlanError('この料理は削除されています')
+        return changeWeekFrom(weeks, startDate, (week) => {
+          const batches = batchesOf(week)
+          // 同じ週に同じ料理は1つだけ
+          if (batches.some((b) => b.dishId === dishId)) return week
+          const updatedAt = new Date().toISOString()
+          const batch: Batch = { id: newId(), dishId, eaten: false, updatedAt }
+          return { ...week, batches: [...batches, batch] }
+        })
+      })
+    },
+
+    removeBatch(weekId, batchId) {
+      return writeWeek(weekId, (week) => ({
+        ...week,
+        batches: batchesOf(week).filter((b) => b.id !== batchId),
+      }))
+    },
+
+    setEaten(weekId, batchId, eaten) {
+      // 次の週以降に食べきることがあるので、これだけは終わった週でも変えられる
+      return write(({ weeks }) => {
+        const week = weeks.get(weekId)
+        if (!week || !batchesOf(week).some((b) => b.id === batchId)) {
+          throw new PlanError('この作り置きは見つかりませんでした')
+        }
+        const updatedAt = new Date().toISOString()
+        weeks.set(weekId, {
+          ...week,
+          batches: batchesOf(week).map((b) => (b.id === batchId ? { ...b, eaten, updatedAt } : b)),
+          updatedAt,
+        })
+      })
     },
 
     changeStartDate(weekId, startDate) {

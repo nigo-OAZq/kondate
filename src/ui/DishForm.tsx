@@ -24,7 +24,7 @@ interface Props {
   /** 新規のときは undefined */
   dish?: Dish
   ingredients: Ingredient[]
-  /** 今の週か先の週の献立で使っているか */
+  /** 今の週か先の週の、献立か作り置きで使っているか */
   planned: boolean
   onSave(draft: DishDraft): Promise<void>
   onDelete?: () => Promise<void>
@@ -267,7 +267,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
         <ConfirmDialog
           message={
             planned
-              ? `「${dish?.name}」は献立で使っています。削除すると、今の週と先の週の献立からも外れます。元には戻せません。`
+              ? `「${dish?.name}」は献立か作り置きで使っています。削除すると、今の週と先の週の献立と作り置きからも外れます。元には戻せません。`
               : `「${dish?.name}」を削除しますか？ 元には戻せません。`
           }
           confirmLabel="削除する"

@@ -73,7 +73,7 @@ describe('おかしなファイルは断る', () => {
     expect(() => parseBackup(text)).toThrow('このアプリで書き出したファイルではありません')
   })
   it('新しい版のファイルは、その旨を伝える', () => {
-    expect(() => parseBackup('{"app":"kondate","format":2}')).toThrow('新しい版')
+    expect(() => parseBackup('{"app":"kondate","format":3}')).toThrow('新しい版')
   })
 
   const damages: [string, (data: any) => void][] = [

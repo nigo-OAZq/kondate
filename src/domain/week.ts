@@ -1,4 +1,4 @@
-import type { Dish, Ingredient, Week } from './types'
+import type { Batch, Dish, Ingredient, Week } from './types'
 
 /** 日付は 'YYYY-MM-DD' の文字列で扱う。文字列のまま前後を比べられる。 */
 export const DAYS_IN_WEEK = 7
@@ -99,7 +99,46 @@ export function materialsOfWeek(
   return isFinished(week, today) && week.snapshot ? week.snapshot : live
 }
 
+/** 作り置きに対応する前の週や、まだ保存していない週は、中身が空 */
+export const batchesOf = (week: Week | undefined): Batch[] => week?.batches ?? []
+
+/** その週の献立か作り置きで使っているか */
+export const usesDish = (week: Week, dishId: string): boolean =>
+  week.meals.some((m) => m.dishId === dishId) ||
+  batchesOf(week).some((b) => b.dishId === dishId)
+
 /** 今の週か先の週で使っているか */
 export function isPlanned(dishId: string, weeks: Week[], today: string): boolean {
-  return weeks.some((w) => !isFinished(w, today) && w.meals.some((m) => m.dishId === dishId))
+  return weeks.some((w) => !isFinished(w, today) && usesDish(w, dishId))
+}
+
+/** 前の週に作って、まだ食べきっていない作り置き */
+export interface Leftover {
+  /** 作った週 */
+  weekId: string
+  weekStart: string
+  batchId: string
+  name: string
+}
+
+/** startDate の週から見た「残ってる作り置き」。weeks は開始日順で、結果も古い順 */
+export function leftoversAt(
+  startDate: string,
+  weeks: Week[],
+  live: { dishes: Dish[]; ingredients: Ingredient[] },
+  today: string,
+): Leftover[] {
+  return weeks
+    .filter((w) => w.startDate < startDate)
+    .flatMap((week) => {
+      const { dishes } = materialsOfWeek(week, live, today)
+      return batchesOf(week)
+        .filter((b) => !b.eaten)
+        .map((b) => ({
+          weekId: week.id,
+          weekStart: week.startDate,
+          batchId: b.id,
+          name: dishes.find((d) => d.id === b.dishId)?.name ?? '',
+        }))
+    })
 }

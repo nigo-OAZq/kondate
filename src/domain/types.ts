@@ -48,6 +48,15 @@ export interface Meal {
   servings: number
 }
 
+/** 作り置き。日付も人数もなく、材料は料理に登録した分量のまま使う */
+export interface Batch {
+  id: string
+  dishId: string
+  /** 「食べきった」を押したか */
+  eaten: boolean
+  updatedAt: string
+}
+
 /** 献立から計算した行に付けたチェック */
 export interface Check {
   name: string
@@ -81,6 +90,8 @@ export interface Week {
   startDate: string
   /** 開始日を変えて7日間から外れた日の料理も、消さずに持っておく */
   meals: Meal[]
+  /** この週に作る作り置き。作り置きに対応する前の週にはない */
+  batches?: Batch[]
   /** 買い物リストに付けた印と、手で足した物。リスト自体は献立から毎回計算する */
   shopping?: Shopping
   /** 終わった週の、当時の料理と材料。後の編集や削除の影響を受けないように残す */

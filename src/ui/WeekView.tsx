@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import {
-  MAX_SERVINGS,
   allBatches,
   batchMealsOf,
   formatDate,
@@ -189,33 +188,8 @@ export function WeekView(props: WeekScreenProps) {
                     return (
                       <li key={meal.id} className="meal">
                         <span className="meal-name">{name}</span>
-                        {finished || !saved ? (
-                          <span>{meal.servings}人分</span>
-                        ) : (
+                        {!finished && saved && (
                           <span className="stepper">
-                            <span className="servings-stepper">
-                              <button
-                                type="button"
-                                aria-label={`${name}を1人分減らす`}
-                                disabled={meal.servings <= 1}
-                                onClick={() =>
-                                  void run(() => repository.changeServings(saved.id, meal.id, -1))
-                                }
-                              >
-                                −
-                              </button>
-                              <span className="servings-value">{meal.servings}人分</span>
-                              <button
-                                type="button"
-                                aria-label={`${name}を1人分増やす`}
-                                disabled={meal.servings >= MAX_SERVINGS}
-                                onClick={() =>
-                                  void run(() => repository.changeServings(saved.id, meal.id, 1))
-                                }
-                              >
-                                ＋
-                              </button>
-                            </span>
                             <button
                               type="button"
                               className="remove"

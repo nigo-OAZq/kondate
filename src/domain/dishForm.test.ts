@@ -52,25 +52,19 @@ describe('parseForm', () => {
   it('正しい入力を保存用の形にし、空の行は無視する', () => {
     const result = parseForm({
       name: ' カレー ',
-      servings: '２',
       rows: [row({ name: ' 玉ねぎ　' }), row({ key: 'b', name: '', amount: '', unit: '' })],
     })
     expect(result.draft).toEqual({
       id: undefined,
       name: 'カレー',
-      servings: 2,
       items: [
         { name: '玉ねぎ', section: 'produce', quantity: { kind: 'number', value: 1, unit: '個' } },
       ],
     })
   })
-  it.each(['', '0', '1.5', '-2', '100', '二'])('人数「%s」はエラー', (servings) => {
-    expect(parseForm({ name: 'カレー', servings, rows: [] }).errors?.servings).toBeTruthy()
-  })
   it('料理名なし、材料名なし、数量なしをそれぞれ知らせる', () => {
     const { errors } = parseForm({
       name: '　',
-      servings: '2',
       rows: [row({ key: 'a', name: '' }), row({ key: 'b', amount: '' })],
     })
     expect(errors?.name).toBeTruthy()

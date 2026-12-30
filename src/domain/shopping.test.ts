@@ -19,7 +19,7 @@ const ingredients: Ingredient[] = [
   { id: 'soy', name: 'しょうゆ', section: 'pantry', updatedAt: '' },
 ]
 
-const dish = (id: string, servings: number, items: [string, Quantity][]): Dish => ({
+const dish = (id: string, servings: number | undefined, items: [string, Quantity][]): Dish => ({
   id,
   name: id,
   servings,
@@ -28,7 +28,7 @@ const dish = (id: string, servings: number, items: [string, Quantity][]): Dish =
   updatedAt: '',
 })
 
-const week = (meals: [dishId: string, servings: number, date?: string][]): Week => ({
+const week = (meals: [dishId: string, servings?: number, date?: string][]): Week => ({
   id: 'w',
   startDate: START,
   meals: meals.map(([dishId, servings, date = START], i) => ({
@@ -44,23 +44,20 @@ const week = (meals: [dishId: string, servings: number, date?: string][]): Week 
 const list = (w: Week, dishes: Dish[]) =>
   buildLines(w, dishes, ingredients).map((l) => `${l.name} ${formatLine(l)}`)
 
-describe('合算と人数計算', () => {
-  const one = dish('one', 2, [['onion', num(1, '個')]])
-  const two = dish('two', 2, [['onion', num(2, '個')]])
+describe('合算', () => {
+  const one = dish('one', undefined, [['onion', num(1, '個')]])
+  const two = dish('two', undefined, [['onion', num(2, '個')]])
 
   it('玉ねぎ1個と2個は、3個の1行になる', () => {
-    expect(list(week([['one', 2], ['two', 2, '2026-12-30']]), [one, two])).toEqual(['玉ねぎ 3個'])
+    expect(list(week([['one'], ['two', undefined, '2026-12-30']]), [one, two])).toEqual(['玉ねぎ 3個'])
   })
-  it('2人分で1個の料理を4人分にすると、2個になる', () => {
-    expect(list(week([['one', 4]]), [one])).toEqual(['玉ねぎ 2個'])
+  it('同じ料理を別の日に選ぶと、その分だけ足す', () => {
+    expect(list(week([['one'], ['one', undefined, '2026-12-28']]), [one])).toEqual(['玉ねぎ 2個'])
   })
-  it('2人分で卵1個の料理を3人分にすると、切り上げずに1.5個になる', () => {
+  it('人数の設定があったころに終わった週は、当時の人数で計算し、切り上げない', () => {
     expect(list(week([['egg', 3]]), [dish('egg', 2, [['egg', num(1, '個')]])])).toEqual([
       '卵 1.5個',
     ])
-  })
-  it('同じ料理を別の日に選ぶと、人数ごとに足す', () => {
-    expect(list(week([['one', 2], ['one', 1, '2026-12-28']]), [one])).toEqual(['玉ねぎ 1.5個'])
   })
   it('単位が違えば別の行、数量なしは「適量」の1行にまとめる', () => {
     const a = dish('a', 2, [

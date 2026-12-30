@@ -268,22 +268,10 @@ p {
   transform: none;
 }
 
-.dish-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .dish-name {
   font-size: 17px;
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-
-.dish-servings {
-  flex: none;
-  color: var(--muted);
-  font-size: 14px;
 }
 
 .dish-items {
@@ -305,11 +293,6 @@ p {
   margin-bottom: 6px;
   color: var(--muted);
   font-size: 14px;
-}
-
-.servings input {
-  display: block;
-  width: 96px;
 }
 
 .row {
@@ -599,26 +582,8 @@ dialog p {
   margin-right: -14px;
 }
 
-/* 人数の増減を1つの枠にまとめて、隣の「外す」と見分けやすくする */
-.servings-stepper {
-  display: flex;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-}
-
-.servings-stepper button {
-  color: var(--text);
-}
-
 .meal + .meal {
   margin-top: 6px;
-}
-
-.servings-value {
-  min-width: 48px;
-  font-size: 14px;
-  text-align: center;
 }
 
 .batches h4 {

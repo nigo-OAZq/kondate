@@ -2,8 +2,6 @@ import type { Batch, BatchMeal, Dish, Ingredient, Week } from './types'
 
 /** 日付は 'YYYY-MM-DD' の文字列で扱う。文字列のまま前後を比べられる。 */
 export const DAYS_IN_WEEK = 7
-export const DEFAULT_SERVINGS = 2
-export const MAX_SERVINGS = 99
 
 const pad = (n: number, length = 2) => String(n).padStart(length, '0')
 const toUtc = (date: string) => new Date(`${date}T00:00:00Z`)
@@ -103,6 +101,19 @@ export function hasJustFinished(
   today: string,
 ): boolean {
   return !isFinished(week, previousToday) && isFinished(week, today)
+}
+
+/**
+ * 人数の設定があったころの献立から、人数を取り除く。今の週と先の週は、登録した分量のまま使う。
+ * 終わった週は、当時の量が変わらないように、そのまま返す。
+ */
+export function dropServings<T extends Pick<Week, 'startDate' | 'meals' | 'snapshot'>>(
+  week: T,
+  today: string,
+): T {
+  if (week.snapshot || isFinished(week, today)) return week
+  if (week.meals.every((m) => m.servings === undefined)) return week
+  return { ...week, meals: week.meals.map(({ servings: _servings, ...meal }) => meal) }
 }
 
 /** その週で使う料理と材料。終わった週は、当時の内容が残っていればそれを使う。 */

@@ -25,10 +25,7 @@ export function DishList({ dishes, ingredients, onAdd, onEdit }: Props) {
           {dishes.map((dish) => (
             <li key={dish.id}>
               <button type="button" className="dish" onClick={() => onEdit(dish)}>
-                <span className="dish-head">
-                  <span className="dish-name">{dish.name}</span>
-                  <span className="dish-servings">{dish.servings}人分</span>
-                </span>
+                <span className="dish-name">{dish.name}</span>
                 <span className="dish-items">
                   {dish.items
                     .map((i) => `${nameById.get(i.ingredientId) ?? ''} ${formatQuantity(i.quantity)}`)

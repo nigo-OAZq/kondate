@@ -62,7 +62,6 @@ describe('2人で同じデータを使う', () => {
   it('同じ新しい材料を同時に登録しても、材料は1つ', async () => {
     const draft = (name: string) => ({
       name,
-      servings: 2,
       items: [
         { name: 'なす', section: 'produce' as const, quantity: { kind: 'text' as const, text: '適量' } },
       ],
@@ -103,7 +102,7 @@ describe('2人で同じデータを使う', () => {
     const id = await husband.addMeal(START, START, curry.id)
     await husband.addBatch(START, soup.id)
     wifeToday = '2027-01-03'
-    await wife.saveDish({ id: soup.id, name: '豚汁', servings: 2, items: [] })
+    await wife.saveDish({ id: soup.id, name: '豚汁', items: [] })
     await expect(husband.addMeal(START, START, soup.id)).rejects.toThrow('終わった週')
     await expect(husband.changeStartDate(id, '2026-12-28')).rejects.toThrow('終わった週')
     await husband.deleteDish(curry.id)
@@ -119,7 +118,6 @@ describe('2人で同じデータを使う', () => {
     const edit = (name: string) => ({
       id: opened.id,
       name,
-      servings: 2,
       items: [],
       baseUpdatedAt: opened.updatedAt,
     })
@@ -139,7 +137,7 @@ describe('2人で同じデータを使う', () => {
       section,
       quantity: { kind: 'text' as const, text: '適量' },
     })
-    const base = { servings: 2, seenSections: { 豆腐: 'tofu' as const } }
+    const base = { seenSections: { 豆腐: 'tofu' as const } }
     await wife.saveDish({ ...base, id: tofu.id, name: tofu.name, items: [item('other')] })
     await husband.saveDish({ ...base, id: soup.id, name: soup.name, items: [item('tofu')] })
     const { ingredients } = await husband.load()

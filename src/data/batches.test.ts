@@ -20,7 +20,6 @@ const saveSalad = (name: string, potatoes: number, id?: string) =>
   repo.saveDish({
     id,
     name,
-    servings: 4,
     items: [
       {
         name: 'テスト芋',
@@ -96,14 +95,14 @@ describe('買い物リスト', () => {
     expect(await list(SECOND)).toEqual([])
   })
   it('同じ料理が日付のある献立にもあれば合算し、増えたらチェックが外れる', async () => {
-    const id = await repo.addMeal(FIRST, FIRST, salad.id) // 2人分なので1.5個
+    const id = await repo.addMeal(FIRST, FIRST, salad.id)
     const before = (await linesAt(FIRST)).find((l) => l.name === 'テスト芋')!
     await repo.setChecked(id, before, true)
     await repo.addBatch(FIRST, salad.id)
-    expect(await list(FIRST)).toEqual(['テスト芋 4.5個', 'テスト塩 適量'])
+    expect(await list(FIRST)).toEqual(['テスト芋 6個', 'テスト塩 適量'])
     const after = (await linesAt(FIRST)).find((l) => l.name === 'テスト芋')!
     const { checks } = (await weekAt(FIRST)).shopping!
-    expect(checkState(after, checks)).toEqual({ checked: false, increasedFrom: '1.5個' })
+    expect(checkState(after, checks)).toEqual({ checked: false, increasedFrom: '3個' })
   })
   it('食べきっても、開始日を変えても、その週のリストは変わらない', async () => {
     const id = await repo.addBatch(FIRST, salad.id)
@@ -162,7 +161,7 @@ describe('作り置きを日付の献立に入れる', () => {
     expect(await list(FIRST)).toEqual(['テスト芋 3個', 'テスト塩 適量'])
     expect(await list(SECOND)).toEqual([])
     await repo.addMeal(SECOND, SECOND, salad.id)
-    expect(await list(SECOND)).toEqual(['テスト芋 1.5個', 'テスト塩 適量'])
+    expect(await list(SECOND)).toEqual(['テスト芋 3個', 'テスト塩 適量'])
   })
   it('食べきっても日付には残り、新しくは入れられない。日付からだけ外せる', async () => {
     const weekId = await repo.addBatch(FIRST, salad.id)

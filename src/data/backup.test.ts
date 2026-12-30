@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
+import { buildLines, formatLine } from '../domain/shopping'
 import type { AllData } from '../domain/types'
-import { addDays } from '../domain/week'
+import { addDays, materialsOfWeek } from '../domain/week'
 import type { Repository } from './repository'
 import { createCloud, WIFE, type Cloud } from './testCloud'
 
@@ -131,7 +132,14 @@ describe('2人で共有する前に書き出したファイル', () => {
     const { staples } = await repo.exportAll()
     await repo.replaceAll(parseBackup(JSON.stringify(old)).data)
     // 常備品に対応する前のファイルなので、今の常備品は残る
-    expect(await repo.exportAll()).toEqual({ ...old.data, staples })
+    // 献立の人数は取り除かれ、今の週と先の週は登録した分量のままになる
+    const weeks = old.data.weeks.map((week) => ({
+      ...week,
+      meals: week.meals.map(({ servings: _servings, ...meal }) => meal),
+    }))
+    await expect
+      .poll(() => repo.exportAll())
+      .toEqual({ ...old.data, weeks, staples })
     await expect
       .poll(async () => {
         const { dishes, ingredients, weeks } = await wife.exportAll()
@@ -140,8 +148,42 @@ describe('2人で共有する前に書き出したファイル', () => {
       .toEqual({
         dishes: old.data.dishes,
         ingredients: old.data.ingredients,
-        weeks: old.data.weeks,
+        weeks,
       })
+    wife.close()
+  })
+  it('人数を変えてあっても、終わった週の量は変わらず、今の週は登録した分量に戻る', async () => {
+    const wife = await cloud.open(() => today, WIFE)
+    const file = structuredClone(old)
+    const [week] = file.data.weeks
+    file.data.dishes[0]!.servings = 4
+    week!.meals[0]!.servings = 6
+    file.data.weeks.push({
+      ...week!,
+      id: 'past',
+      startDate: '2026-12-13',
+      meals: [{ id: 'pm', date: '2026-12-13', dishId: 'd', servings: 6 }],
+      batches: [],
+      batchMeals: [],
+    })
+    const amounts = async (r: Repository) => {
+      const data = await r.load()
+      return data.weeks.map((w) => {
+        const { dishes, ingredients } = materialsOfWeek(w, data, today)
+        return buildLines(w, dishes, ingredients).map(formatLine)
+      })
+    }
+    // 前の週は 3本 × 6/4。今の週は、日付の分と作り置きの分で 3本 + 3本
+    const expected = [['4.5本'], ['6本']]
+    await repo.replaceAll(parseBackup(JSON.stringify(file)).data)
+    expect(await amounts(repo)).toEqual(expected)
+    await expect
+      .poll(async () => (await wife.exportAll()).weeks.map((w) => w.meals[0]!.servings))
+      .toEqual([6, undefined])
+    await expect.poll(() => amounts(wife)).toEqual(expected)
+    // 当時の内容を書き残してあるので、後で料理を変えても、前の週は変わらない
+    await wife.saveDish({ id: 'd', name: '焼きなす', items: [] })
+    expect(await amounts(wife)).toEqual([['4.5本'], []])
     wife.close()
   })
   it('5年分を超える週があっても、読み込みと置き換えができる', async () => {
@@ -171,7 +213,7 @@ describe('おかしなファイルは断る', () => {
     expect(() => parseBackup(text)).toThrow('このアプリで書き出したファイルではありません')
   })
   it('新しい版のファイルは、その旨を伝える', () => {
-    expect(() => parseBackup('{"app":"kondate","format":4}')).toThrow('新しい版')
+    expect(() => parseBackup('{"app":"kondate","format":5}')).toThrow('新しい版')
   })
 
   const damages: [string, (data: any) => void][] = [

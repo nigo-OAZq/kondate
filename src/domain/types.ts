@@ -34,7 +34,8 @@ export interface DishItem {
 export interface Dish {
   id: string
   name: string
-  servings: number
+  /** 人数の設定があったころの名残。画面には出さず、終わった週の当時の量を計算するときだけ使う */
+  servings?: number
   items: DishItem[]
   createdAt: string
   updatedAt: string
@@ -45,10 +46,11 @@ export interface Meal {
   /** YYYY-MM-DD */
   date: string
   dishId: string
-  servings: number
+  /** 人数の設定があったころに終わった週にだけ残る。なければ、登録した分量のまま使う */
+  servings?: number
 }
 
-/** 作り置き。日付も人数もなく、材料は料理に登録した分量のまま使う */
+/** 作り置き。日付がなく、材料は料理に登録した分量のまま使う */
 export interface Batch {
   id: string
   dishId: string
@@ -157,7 +159,6 @@ export interface DishDraft {
   /** 新規のときは undefined */
   id?: string
   name: string
-  servings: number
   items: { name: string; section: SectionId; quantity: Quantity }[]
   /** 編集を始めたときの updatedAt。その後に相手が変えていたら、保存しない */
   baseUpdatedAt?: string

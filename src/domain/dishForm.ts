@@ -20,20 +20,17 @@ export interface FormRow {
 
 export interface FormValues {
   name: string
-  servings: string
   rows: FormRow[]
 }
 
 export interface FormErrors {
   name?: string
-  servings?: string
   /** 行の key ごとのエラー */
   rows: Record<string, { name?: string; amount?: string }>
 }
 
 const NUMBER = /^(\d+(\.\d+)?|\.\d+)$/
 const MAX_AMOUNT = 99999
-const MAX_SERVINGS = 99
 
 export function parseQuantity(amount: string, unit: string): Quantity | { error: string } {
   const text = normalizeText(amount)
@@ -66,12 +63,6 @@ export function parseForm(
   const name = values.name.trim()
   if (name === '') errors.name = '料理名を入れてください'
 
-  const servingsText = normalizeText(values.servings)
-  const servings = Number(servingsText)
-  if (!/^\d+$/.test(servingsText) || servings < 1 || servings > MAX_SERVINGS) {
-    errors.servings = `1から${MAX_SERVINGS}までの整数にしてください`
-  }
-
   const items: DishDraft['items'] = []
   for (const row of values.rows) {
     const rowName = normalizeText(row.name)
@@ -88,10 +79,10 @@ export function parseForm(
     }
   }
 
-  if (errors.name || errors.servings || Object.keys(errors.rows).length > 0) {
+  if (errors.name || Object.keys(errors.rows).length > 0) {
     return { draft: null, errors }
   }
-  return { draft: { id, name, servings, items }, errors: null }
+  return { draft: { id, name, items }, errors: null }
 }
 
 /** 材料名を変える。すでにある材料なら、その売り場に合わせる。 */

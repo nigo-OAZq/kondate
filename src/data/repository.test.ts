@@ -29,7 +29,6 @@ async function reopen() {
 const draft = (name: string, items: [string, SectionId][], id?: string): DishDraft => ({
   id,
   name,
-  servings: 2,
   items: items.map(([itemName, section]) => ({
     name: itemName,
     section,
@@ -42,13 +41,17 @@ const findIngredient = async (name: string) =>
   (await repo.load()).ingredients.filter((i) => i.name === name)
 
 describe('定番の料理', () => {
-  it('15品が、決めた順に、2人分で入っている', async () => {
+  it('15品が、決めた順に入っている', async () => {
     const { dishes, ingredients } = await repo.load()
     expect(dishes).toHaveLength(15)
     expect(dishes.map((d) => d.name)).toEqual(SEED_DISHES.map((d) => d.name))
-    expect(dishes.every((d) => d.servings === 2)).toBe(true)
     const ids = new Set(ingredients.map((i) => i.id))
     expect(dishes.every((d) => d.items.every((i) => ids.has(i.ingredientId)))).toBe(true)
+  })
+  it('相手が前の版のアプリでも計算できるように、料理の人数の値は残っている', async () => {
+    await repo.saveDish(draft('なす炒め', []))
+    const { dishes } = await repo.load()
+    expect(dishes.every((d) => d.servings === 2)).toBe(true)
   })
   it('使われていない材料が混ざっていない', () => {
     const used = new Set(SEED_DISHES.flatMap((d) => d.items.map((i) => i[0])))
@@ -74,7 +77,7 @@ describe('追加と編集', () => {
     await reopen()
     const { dishes } = await repo.load()
     expect(dishes).toHaveLength(16)
-    expect(dishes.at(-1)).toMatchObject({ name: 'なす炒め', servings: 2 })
+    expect(dishes.at(-1)).toMatchObject({ name: 'なす炒め' })
   })
   it('編集しても、IDと並び順は変わらず、件数も増えない', async () => {
     const before = await findDish('肉じゃが')

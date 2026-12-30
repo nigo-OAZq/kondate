@@ -62,16 +62,13 @@ describe('リストの作り直し', () => {
       { name: '洗剤', amount: '1本', section: 'household', checked: false },
     ])
   })
-  it('減ってから元に戻っても、料理を外してまた選んでも、チェックは残る', async () => {
+  it('減ってから元に戻っても、チェックは残る', async () => {
     const id = await repo.addMeal(START, START, curry.id)
-    const mealId = async () => (await view()).week.meals[0]!.id
+    await repo.addMeal(START, '2026-12-28', nikujaga.id)
     await check('玉ねぎ')
-    await repo.changeServings(id, await mealId(), -1)
+    await repo.removeMeal(id, (await view()).week.meals[1]!.id)
     expect(await isChecked('玉ねぎ')).toBe(true)
-    await repo.changeServings(id, await mealId(), 1)
-    expect(await isChecked('玉ねぎ')).toBe(true)
-    await repo.removeMeal(id, await mealId())
-    await repo.addMeal(START, START, curry.id)
+    await repo.addMeal(START, '2026-12-28', nikujaga.id)
     expect(await isChecked('玉ねぎ')).toBe(true)
   })
   it('増えて外れた後にチェックし直すと、新しい量で残る', async () => {
@@ -149,7 +146,6 @@ describe('終わった週', () => {
     await repo.saveDish({
       id: curry.id,
       name: 'カレー改',
-      servings: 2,
       items: [{ name: '玉ねぎ', section: 'other', quantity: { kind: 'text', text: '適量' } }],
     })
     expect((await view()).lines).toEqual(before.lines)

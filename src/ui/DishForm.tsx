@@ -42,11 +42,10 @@ const emptyRow = (): FormRow => ({
 })
 
 function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormValues {
-  if (!dish) return { name: '', servings: '2', rows: [emptyRow()] }
+  if (!dish) return { name: '', rows: [emptyRow()] }
   const byId = new Map(ingredients.map((i) => [i.id, i]))
   return {
     name: dish.name,
-    servings: String(dish.servings),
     rows: dish.items.map((item) => {
       const ingredient = byId.get(item.ingredientId)
       const section = ingredient?.section ?? 'other'
@@ -136,20 +135,6 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
             }}
           />
           {errors.name && <span className="error">{errors.name}</span>}
-        </label>
-
-        <label className="field servings">
-          <span>何人分</span>
-          <input
-            value={values.servings}
-            inputMode="numeric"
-            aria-invalid={!!errors.servings}
-            onChange={(e) => {
-              const servings = e.target.value
-              setValues((v) => ({ ...v, servings }))
-            }}
-          />
-          {errors.servings && <span className="error">{errors.servings}</span>}
         </label>
 
         <h2>材料</h2>

@@ -30,20 +30,20 @@ afterEach(async () => {
 const weeks = async () => (await repo.load()).weeks
 const firstWeek = async () => (await weeks())[0]!
 const rename = (dish: Dish, name: string) =>
-  repo.saveDish({ id: dish.id, name, servings: 2, items: [] })
+  repo.saveDish({ id: dish.id, name, items: [] })
 
 describe('献立に料理を足す', () => {
-  it('1日に複数、空の日もあってよく、2人分で始まり、開き直しても残る', async () => {
+  it('1日に複数、空の日もあってよく、開き直しても残る', async () => {
     await repo.addMeal(START, START, curry.id)
     await repo.addMeal(START, START, soup.id)
     await repo.addMeal(START, '2026-12-30', soup.id)
     repo.close()
     repo = await cloud.open(() => today, HUSBAND, lastWeek)
     expect(await weeks()).toHaveLength(1)
-    expect((await firstWeek()).meals.map((m) => [m.date, m.dishId, m.servings])).toEqual([
-      [START, curry.id, 2],
-      [START, soup.id, 2],
-      ['2026-12-30', soup.id, 2],
+    expect((await firstWeek()).meals.map((m) => [m.date, m.dishId])).toEqual([
+      [START, curry.id],
+      [START, soup.id],
+      ['2026-12-30', soup.id],
     ])
   })
   it('続けて押しても、週も料理も二重にならない', async () => {
@@ -54,14 +54,6 @@ describe('献立に料理を足す', () => {
     ])
     expect(new Set(ids).size).toBe(1)
     expect((await firstWeek()).meals).toHaveLength(2)
-  })
-  it('人数は料理ごとに変わり、1より小さくならない。続けて押した分も数える', async () => {
-    const id = await repo.addMeal(START, START, curry.id)
-    await repo.addMeal(START, START, soup.id)
-    const [a, b] = (await firstWeek()).meals
-    await Promise.all([repo.changeServings(id, a!.id, 1), repo.changeServings(id, a!.id, 1)])
-    for (let i = 0; i < 3; i++) await repo.changeServings(id, b!.id, -1)
-    expect((await firstWeek()).meals.map((m) => m.servings)).toEqual([4, 1])
   })
   it('その週の7日間に入らない日には足せない', async () => {
     await expect(repo.addMeal(START, '2026-12-26', curry.id)).rejects.toThrow('7日間')
@@ -129,7 +121,6 @@ describe('終わった週', () => {
     today = '2027-01-03'
     await expect(repo.addMeal(START, START, soup.id)).rejects.toThrow('終わった週')
     await expect(repo.removeMeal(id, mealId)).rejects.toThrow('終わった週')
-    await expect(repo.changeServings(id, mealId, 1)).rejects.toThrow('終わった週')
     await expect(repo.changeStartDate(id, '2027-01-03')).rejects.toThrow('終わった週')
   })
 })

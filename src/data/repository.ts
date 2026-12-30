@@ -38,10 +38,9 @@ import type {
   Week,
 } from '../domain/types'
 import {
-  DEFAULT_SERVINGS,
-  MAX_SERVINGS,
   batchMealsOf,
   batchesOf,
+  dropServings,
   isFinished,
   localToday,
   startDateProblem,
@@ -91,7 +90,6 @@ export interface Repository {
   /** 献立に料理を足す。その開始日の週がなければ作る。週のIDを返す */
   addMeal(startDate: string, date: string, dishId: string): Promise<string>
   removeMeal(weekId: string, mealId: string): Promise<void>
-  changeServings(weekId: string, mealId: string, delta: number): Promise<void>
   /** 作り置き枠に料理を足す。その開始日の週がなければ作る。週のIDを返す */
   addBatch(startDate: string, dishId: string): Promise<string>
   /** 献立に入れた分も一緒に外す */
@@ -163,6 +161,12 @@ interface Catalog {
   ops?: { id: string; result: string | null }[]
 }
 
+/**
+ * 人数の設定はなくしたが、値は残しておく。前の版のアプリは料理の人数で割り算をするので、
+ * ないと、相手の端末がまだ前の版のときに、量が「NaN」になって共有データに書き込まれてしまう。
+ */
+const KEPT_SERVINGS = 2
+
 /** 覚えておく操作の数。やり直しの間に相手が挟む分を見込む */
 const OPS_KEPT = 20
 
@@ -184,7 +188,7 @@ function buildSeed(now: number): { dishes: Dish[]; ingredients: Ingredient[] } {
   const dishes = SEED_DISHES.map((dish, index): Dish => ({
     id: newId(),
     name: dish.name,
-    servings: 2,
+    servings: KEPT_SERVINGS,
     items: dish.items.map((item) => {
       const ingredientId = idByName.get(item[0])
       if (!ingredientId) throw new Error(`売り場が未定義の材料: ${item[0]}`)
@@ -329,6 +333,11 @@ export async function openRepository(
   let catalog: Catalog | undefined
   let weekRevs = new Map<string, number>()
   let marksRevs = new Map<string, number>()
+  // 人数の設定が残っている週
+  let servingsWeeks = new Set<string>()
+  // サーバーの最新の内容が届いているか
+  const synced = { catalog: false, weeks: false, shopping: false }
+  let tidy: (() => void) | undefined
   const waiting = new Set<() => void>()
   const arrived = () => {
     for (const check of [...waiting]) check()
@@ -383,7 +392,6 @@ export async function openRepository(
     let ready = false
     // 前に開いたときの控えがあるか。初めての端末では、印が届く前に開かないように全部待つ
     let hasCopy = false
-    const synced = { catalog: false, weeks: false, shopping: false }
     // 最初の常備品が入っているか。入れている最中に、もう一度入れようとしない
     let seeded = false
     let seeding = false
@@ -397,6 +405,7 @@ export async function openRepository(
         resolve()
       }
       notify()
+      tidy?.()
     }
     const fail = (error: FirestoreError) => {
       close()
@@ -426,6 +435,11 @@ export async function openRepository(
         options,
         (snapshot) => {
           weekRevs = new Map(snapshot.docs.map((d) => [d.id, (d.data().rev as number) ?? 0]))
+          servingsWeeks = new Set(
+            snapshot.docs
+              .filter((d) => (d.data() as WeekDoc).meals.some((m) => m.servings !== undefined))
+              .map((d) => d.id),
+          )
           arrived()
           synced.weeks ||= !snapshot.metadata.fromCache
           update()
@@ -715,6 +729,25 @@ export async function openRepository(
     return week.id
   }
 
+  // 献立に残っている人数を取り除く。相手の古い版のアプリが書き足したときも、また取り除く
+  let tidying = false
+  tidy = () => {
+    if (tidying || !catalog || !synced.catalog || !synced.weeks) return
+    const today = getToday()
+    if (!catalog.weeks.some((w) => servingsWeeks.has(w.id) && !w.frozen && !isFinished(w, today))) {
+      return
+    }
+    tidying = true
+    write(({ weeks }) => {
+      for (const [id, week] of [...weeks]) weeks.set(id, dropServings(week, getToday()))
+    })
+      .catch(console.error) // 画面では取り除いた形で見せている。次に変更が届いたときに、また試す
+      .finally(() => {
+        tidying = false
+      })
+  }
+  tidy()
+
   return {
     async load() {
       const [{ dishes, ingredients, sectionOrder }, weeks, staples] = await Promise.all([
@@ -728,7 +761,7 @@ export async function openRepository(
       return {
         dishes,
         ingredients,
-        weeks,
+        weeks: weeks.map((w) => dropServings(w, today)),
         sectionOrder: completeSectionOrder(sectionOrder?.order),
         staples,
         lastWeekId: weeks.find((w) => w.id === lastId && !isFinished(w, today))?.id,
@@ -765,7 +798,7 @@ export async function openRepository(
         dishes.set(id, {
           id,
           name: draft.name,
-          servings: draft.servings,
+          servings: KEPT_SERVINGS,
           items,
           createdAt: dishes.get(id)?.createdAt ?? now,
           updatedAt: now,
@@ -801,9 +834,9 @@ export async function openRepository(
         if (!dishes.has(dishId)) throw new PlanError('この料理は削除されています')
         checkDate(startDate, date)
         return changeWeekFrom(weeks, startDate, (week) => {
-          // 同じ日に同じ料理は1つだけ。量は人数で変える
+          // 同じ日に同じ料理は1つだけ
           if (week.meals.some((m) => m.date === date && m.dishId === dishId)) return week
-          const meal: Meal = { id: newId(), date, dishId, servings: DEFAULT_SERVINGS }
+          const meal: Meal = { id: newId(), date, dishId }
           return { ...week, meals: [...week.meals, meal] }
         })
       })
@@ -813,17 +846,6 @@ export async function openRepository(
       return writeWeek(weekId, (week) => ({
         ...week,
         meals: week.meals.filter((m) => m.id !== mealId),
-      }))
-    },
-
-    changeServings(weekId, mealId, delta) {
-      return writeWeek(weekId, (week) => ({
-        ...week,
-        meals: week.meals.map((m) =>
-          m.id === mealId
-            ? { ...m, servings: Math.min(MAX_SERVINGS, Math.max(1, m.servings + delta)) }
-            : m,
-        ),
       }))
     },
 

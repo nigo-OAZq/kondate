@@ -25,7 +25,8 @@ export const EMPTY_SHOPPING: Shopping = { checks: [], atHome: [], extras: [] }
 export const shoppingOf = (week: Week | undefined): Shopping => week?.shopping ?? EMPTY_SHOPPING
 
 /**
- * 献立の材料を、人数に合わせて計算して合算する。
+ * 献立の材料を、登録した分量のまま合算する。
+ * 人数の設定があったころに終わった週だけは、当時の人数で計算する。
  * 足すのは名前と単位が両方同じものだけ。7日間から外れた日の料理は入れない。
  * 作り置きは、作る週にだけ登録した分量のまま入れる。「食べきった」にしても、買う物は変わらない。
  */
@@ -35,14 +36,14 @@ export function buildLines(week: Week, dishes: Dish[], ingredients: Ingredient[]
   const ingredientById = new Map(ingredients.map((i) => [i.id, i]))
   const lines = new Map<string, ShoppingLine>()
 
-  // servings がないもの（作り置き）は、登録した分量のまま使う
   const cooked: { dishId: string; servings?: number }[] = [
     ...week.meals.filter((m) => dates.has(m.date)),
-    ...batchesOf(week).map(({ dishId }) => ({ dishId })),
+    ...batchesOf(week),
   ]
   for (const { dishId, servings } of cooked) {
     const dish = dishById.get(dishId)
     if (!dish) continue
+    const scale = servings && dish.servings ? servings / dish.servings : 1
     for (const { ingredientId, quantity } of dish.items) {
       const ingredient = ingredientById.get(ingredientId)
       if (!ingredient) continue
@@ -56,7 +57,7 @@ export function buildLines(week: Week, dishes: Dish[], ingredients: Ingredient[]
         measure: unit === null ? null : { unit, amount: 0 },
       }
       if (line.measure && quantity.kind === 'number') {
-        line.measure.amount += (quantity.value * (servings ?? dish.servings)) / dish.servings
+        line.measure.amount += quantity.value * scale
       }
       lines.set(key, line)
     }

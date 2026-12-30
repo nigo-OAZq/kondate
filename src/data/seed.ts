@@ -54,7 +54,7 @@ export const SEED_STAPLES: { name: string; section: SectionId }[] = [
 
 type SeedItem = [name: string, amount: number, unit: string] | [name: string, text: string]
 
-/** 定番の15品。すべて2人分 */
+/** 定番の15品。分量は2人で食べる量 */
 export const SEED_DISHES: { name: string; items: SeedItem[] }[] = [
   {
     name: 'カレーライス',

@@ -1,10 +1,10 @@
 import { STAPLE_STATES } from './staples'
 import { SECTIONS, type AllData } from './types'
-import { MAX_SERVINGS, isValidDate } from './week'
+import { isValidDate } from './week'
 
 const APP = 'kondate'
-/** 2 で作り置き、3 で常備品を追加した。前のファイルはそれがないだけなので、そのまま読める */
-const FORMAT = 3
+/** 2 で作り置き、3 で常備品を追加し、4 で人数をなくした。前のファイルもそのまま読める */
+const FORMAT = 4
 
 export interface Backup {
   app: typeof APP
@@ -30,8 +30,9 @@ const isFilled = (v: unknown): v is string => isText(v) && v !== ''
 const isAmount = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0
 const isDay = (v: unknown) => isText(v) && isValidDate(v)
 const isSection = (v: unknown) => SECTIONS.some((s) => s.id === v)
+/** 人数の設定があったころの名残。なくてもよい */
 const isServings = (v: unknown) =>
-  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_SERVINGS
+  v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 99)
 
 /** 全部の要素が条件に合う配列か */
 const isListOf = (v: unknown, check: (item: Fields) => boolean): v is Fields[] =>
@@ -182,7 +183,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    ![1, 2, FORMAT].includes(file.format as number) ||
+    ![1, 2, 3, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||
@@ -190,7 +191,7 @@ export function parseBackup(text: string): Backup {
     !isWeeks(data.weeks, data.dishes as Fields[]) ||
     !isListOf(data.settings, isSetting) ||
     !isUnique(data.settings, 'id') ||
-    !(data.staples === undefined ? file.format !== FORMAT : isStaples(data.staples))
+    !(data.staples === undefined ? (file.format as number) < 3 : isStaples(data.staples))
   ) {
     throw new BackupError('ファイルが壊れているため、読み込めません')
   }

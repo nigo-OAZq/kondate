@@ -78,7 +78,6 @@ export function startSession(): Session {
   // エミュレーターは、--mode emulator を付けて動かしたときだけ使う。公開用のビルドには入らない
   const emulator = import.meta.env.MODE === 'emulator'
   const config = emulator ? { projectId: 'demo-kondate', apiKey: 'fake' } : firebaseConfig
-  if (!config) throw new Error('src/data/firebaseConfig.ts に設定値がありません')
 
   const app = initializeApp(config)
   // getAuth は、使わないポップアップ用の部品を起動のたびに読み込んで待つので、使わない

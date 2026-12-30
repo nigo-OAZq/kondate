@@ -251,7 +251,7 @@ dialog p {
   position: fixed;
   inset: auto 0 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding-bottom: env(safe-area-inset-bottom);
   border-top: 1px solid var(--line);
   background: var(--surface);
@@ -262,6 +262,7 @@ dialog p {
   border: 0;
   border-top: 3px solid transparent;
   border-radius: 0;
+  padding: 8px 0;
   color: var(--muted);
 }
 
@@ -607,4 +608,92 @@ button:disabled {
   height: 22px;
   margin: 0;
   accent-color: var(--accent);
+}
+
+.staple-mark {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e3ecd9;
+  color: #3f5a22;
+  font-size: 12px;
+}
+
+.shop-line:has(.staple-mark) > label {
+  padding-right: 12px;
+}
+
+.dialog-title {
+  margin: 0 0 16px;
+}
+
+.delete-staple {
+  margin-right: auto;
+  color: var(--danger);
+}
+
+.staple {
+  margin-bottom: 8px;
+  padding: 4px 12px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.staple-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.staple-edit {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.states {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.states label {
+  position: relative;
+  cursor: pointer;
+}
+
+.states input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.states span {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.states input:checked + span {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.states input:focus-visible + span {
+  outline: 3px solid #7fb596;
+  outline-offset: 1px;
 }

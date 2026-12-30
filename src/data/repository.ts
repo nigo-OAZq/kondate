@@ -8,6 +8,7 @@ import {
   onSnapshot,
   runTransaction,
   setDoc,
+  writeBatch,
   type DocumentReference,
   type Firestore,
   type FirestoreError,
@@ -32,6 +33,8 @@ import type {
   Meal,
   SectionId,
   Setting,
+  Staple,
+  StapleState,
   Week,
 } from '../domain/types'
 import {
@@ -47,6 +50,13 @@ import {
 } from '../domain/week'
 import { localLastWeek, type LastWeek } from './lastWeek'
 import { SEED_DISHES, SEED_SECTIONS } from './seed'
+import {
+  STAPLES_ID,
+  fromStaplesDoc,
+  seedStaples,
+  toStaplesDoc,
+  type StaplesDoc,
+} from './staplesDoc'
 import { checkKey, fromShoppingDoc, homeKey, toShoppingDoc, type ShoppingDoc } from './shoppingDoc'
 
 export interface Data {
@@ -55,6 +65,7 @@ export interface Data {
   /** 開始日順 */
   weeks: Week[]
   sectionOrder: SectionId[]
+  staples: Staple[]
   /** 最後に見ていた週。もう終わっていれば undefined */
   lastWeekId: string | undefined
 }
@@ -101,6 +112,15 @@ export interface Repository {
   ): Promise<string>
   setExtraChecked(weekId: string, extraId: string, checked: boolean): Promise<void>
   removeExtra(weekId: string, extraId: string): Promise<void>
+  /** base は編集を始めたときの内容。なければ追加する。同じ名前の物は2つ登録できない */
+  saveStaple(item: Pick<Staple, 'name' | 'amount' | 'section'>, base?: Staple): Promise<void>
+  setStapleState(id: string, state: StapleState): Promise<void>
+  removeStaple(id: string): Promise<void>
+  /**
+   * 買い物リストで常備品を買ったことにする、または戻す。常備品の状態も一緒に変わる。
+   * その開始日の週がなければ作る。週のIDを返す
+   */
+  setStapleBought(startDate: string, id: string, bought: boolean): Promise<string>
   moveSection(id: SectionId, step: -1 | 1): Promise<void>
   /** 最後に見ていた週として覚える。終わった週なら何もしない */
   rememberWeek(weekId: string): Promise<void>
@@ -145,6 +165,9 @@ interface Catalog {
 
 /** 覚えておく操作の数。やり直しの間に相手が挟む分を見込む */
 const OPS_KEPT = 20
+
+/** 常備品の文書のうち、変える所だけ */
+type StaplesPatch = { items?: Record<string, object>; states?: Record<string, unknown> }
 
 /** 献立の文書。買い物リストの印は、圏外でも変えるので別の文書に分ける */
 type WeekDoc = Omit<Week, 'shopping'> & { rev?: number }
@@ -225,7 +248,7 @@ const WAIT = 15_000
 const RECONNECT_WAIT = 5_000
 
 const OFFLINE =
-  '電波がないため、変更できませんでした。圏外でできるのは、買い物リストのチェックや手での追加だけです'
+  '電波がないため、変更できませんでした。圏外でできるのは、買い物リストのチェックや手での追加と、常備品の変更だけです'
 const OFFLINE_NEW_WEEK =
   '電波がないため、追加できませんでした。まだ何も入れていない新しい週は、圏外では作れません'
 const UNSURE =
@@ -290,6 +313,7 @@ export async function openRepository(
   const catalogRef = doc(db, 'shared', 'catalog') as DocumentReference<Catalog, Catalog>
   const weekRef = (id: string) => doc(db, 'weeks', id) as DocumentReference<WeekDoc, WeekDoc>
   const shoppingRef = (id: string) => doc(db, 'shopping', id)
+  const staplesRef = doc(db, 'shopping', STAPLES_ID)
   const listeners = new Set<() => void>()
   // 送信中の数だけだと、前に閉じたときの送り残しが分からないので、控えの状態も見る
   let sending = 0
@@ -360,11 +384,14 @@ export async function openRepository(
     // 前に開いたときの控えがあるか。初めての端末では、印が届く前に開かないように全部待つ
     let hasCopy = false
     const synced = { catalog: false, weeks: false, shopping: false }
+    // 最初の常備品が入っているか。入れている最中に、もう一度入れようとしない
+    let seeded = false
+    let seeding = false
 
     const update = () => {
       if (!ready) {
         const cached = hasCopy && catalog?.weeks.every((w) => weekRevs.has(w.id))
-        const complete = synced.catalog && synced.weeks && synced.shopping
+        const complete = synced.catalog && synced.weeks && synced.shopping && seeded
         if (!catalog || !(cached || complete)) return
         ready = true
         resolve()
@@ -413,6 +440,19 @@ export async function openRepository(
           marksRevs = new Map(snapshot.docs.map((d) => [d.id, (d.data().rev as number) ?? 0]))
           arrived()
           synced.shopping ||= !snapshot.metadata.fromCache
+          seeded = !!snapshot.docs.find((d) => d.id === STAPLES_ID)?.data().seeded
+          if (!seeded && !seeding && !snapshot.metadata.fromCache) {
+            seeding = true
+            createStaples()
+              .catch((error: FirestoreError) => {
+                // 使い始めた後なら止めない。次に変更が届いたときに、もう一度試す
+                if (ready) console.error(error)
+                else fail(error)
+              })
+              .finally(() => {
+                seeding = false
+              })
+          }
           update()
         },
         fail,
@@ -426,6 +466,21 @@ export async function openRepository(
       if ((await tx.get(catalogRef)).exists()) return
       tx.set(catalogRef, clean({ ...buildSeed(Date.now()), weeks: [] }))
     })
+  }
+
+  /** 削除した物が復活しないように、最初の1回だけ入れる */
+  function createStaples(): Promise<void> {
+    return runTransaction(db, async (tx) => {
+      const current = ((await tx.get(staplesRef)).data() ?? {}) as StaplesDoc
+      if (current.seeded) return
+      const staples = seedStaples(fromStaplesDoc(current), new Date().toISOString())
+      tx.set(staplesRef, toStaplesDoc(staples))
+    })
+  }
+
+  async function readStaples(): Promise<Staple[]> {
+    const { docs } = await getDocsFromCache(collection(db, 'shopping'))
+    return fromStaplesDoc((docs.find((d) => d.id === STAPLES_ID)?.data() ?? {}) as StaplesDoc)
   }
 
   async function readCatalog(): Promise<Catalog> {
@@ -611,8 +666,14 @@ export async function openRepository(
    * 電波が戻ったら、Firestoreが自動で送る。
    */
   function sendShopping(weekId: string, patch: object) {
+    send(setDoc(shoppingRef(weekId), patch, { merge: true }))
+  }
+
+  const sendStaples = (patch: StaplesPatch) => send(setDoc(staplesRef, patch, { merge: true }))
+
+  function send(writing: Promise<void>) {
     sending++
-    setDoc(shoppingRef(weekId), patch, { merge: true })
+    writing
       .catch(console.error)
       .finally(() => {
         sending--
@@ -623,6 +684,15 @@ export async function openRepository(
   async function writeShopping(weekId: string, patch: object): Promise<void> {
     openWeek(new Map((await readWeeks()).map((w) => [w.id, w])), weekId)
     sendShopping(weekId, patch)
+  }
+
+  /** 買い物リストに印を付ける週のID。まだなければ、空の週を作る */
+  async function openShopping(startDate: string): Promise<string> {
+    const saved = (await readWeeks()).find((w) => w.startDate === startDate)
+    if (saved) return openWeek(new Map([[saved.id, saved]]), saved.id).id
+    return write(({ weeks }) => changeWeekFrom(weeks, startDate, (week) => week), {
+      offlineReason: OFFLINE_NEW_WEEK,
+    })
   }
 
   /** その開始日の週を変える。まだなければ作る。週のIDを返す */
@@ -647,9 +717,10 @@ export async function openRepository(
 
   return {
     async load() {
-      const [{ dishes, ingredients, sectionOrder }, weeks] = await Promise.all([
+      const [{ dishes, ingredients, sectionOrder }, weeks, staples] = await Promise.all([
         readCatalog(),
         readWeeks(),
+        readStaples(),
       ])
       dishes.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
       const lastId = lastWeek.get()?.weekId
@@ -659,6 +730,7 @@ export async function openRepository(
         ingredients,
         weeks,
         sectionOrder: completeSectionOrder(sectionOrder?.order),
+        staples,
         lastWeekId: weeks.find((w) => w.id === lastId && !isFinished(w, today))?.id,
       }
     },
@@ -844,16 +916,14 @@ export async function openRepository(
     },
 
     setAtHome(weekId, name, atHome) {
-      return writeShopping(weekId, { atHome: { [homeKey(name)]: atHome ? name : deleteField() } })
+      return writeShopping(weekId, {
+        atHome: { [homeKey(name)]: atHome ? name : deleteField() },
+        needed: { [homeKey(name)]: atHome ? deleteField() : name },
+      })
     },
 
     async addExtra(startDate, item) {
-      const saved = (await readWeeks()).find((w) => w.startDate === startDate)
-      if (saved) openWeek(new Map([[saved.id, saved]]), saved.id)
-      const weekId =
-        saved?.id ?? (await write(({ weeks }) => changeWeekFrom(weeks, startDate, (week) => week), {
-          offlineReason: OFFLINE_NEW_WEEK,
-        }))
+      const weekId = await openShopping(startDate)
       const id = newId()
       const extra = {
         id,
@@ -880,6 +950,72 @@ export async function openRepository(
       })
     },
 
+    async saveStaple(item, base) {
+      const staples = await readStaples()
+      if (base && !staples.some((s) => s.id === base.id)) {
+        throw new PlanError('相手がこの常備品を削除しました。「やめる」で戻ってください')
+      }
+      const name = normalizeText(item.name)
+      const fields = { name, amount: item.amount.trim(), section: item.section }
+      // 圏外で同じ名前が2つできていても、名前を変えなければ編集できる
+      if (name !== base?.name && staples.some((s) => s.name === name && s.id !== base?.id)) {
+        throw new PlanError(`「${name}」は、もう登録されています`)
+      }
+      const updatedAt = new Date().toISOString()
+      if (!base) {
+        const id = newId()
+        sendStaples({
+          items: { [id]: { id, ...fields, updatedAt, order: nextOrder() } },
+          states: { [id]: 'have' },
+        })
+        return
+      }
+      // 開いている間に相手が直した所を戻さないように、変えた項目だけを送る
+      const changed = Object.entries(fields).filter(
+        ([key, value]) => base[key as keyof typeof fields] !== value,
+      )
+      if (changed.length === 0) return
+      sendStaples({ items: { [base.id]: { ...Object.fromEntries(changed), updatedAt } } })
+    },
+
+    async setStapleState(id, state) {
+      sendStaples({ states: { [id]: state } })
+    },
+
+    async removeStaple(id) {
+      sendStaples({ items: { [id]: deleteField() }, states: { [id]: deleteField() } })
+    },
+
+    async setStapleBought(startDate, id, bought) {
+      const weekId = await openShopping(startDate)
+      const staple = (await readStaples()).find((s) => s.id === id)
+      const record = (await readWeeks())
+        .find((w) => w.id === weekId)
+        ?.shopping?.bought?.find((b) => b.id === id)
+      // 押す直前に相手が買っていたら、二重に記録しない
+      if (bought && (!staple || staple.state === 'have')) return weekId
+      if (!bought && !record) return weekId
+      const batch = writeBatch(db)
+      const mark =
+        bought && staple
+          ? {
+              id,
+              name: staple.name,
+              amount: staple.amount,
+              section: staple.section,
+              from: staple.state,
+            }
+          : deleteField()
+      batch.set(shoppingRef(weekId), { bought: { [id]: mark } }, { merge: true })
+      // 買った後に登録を消した物は、印だけを外す
+      if (staple) {
+        const state = bought ? 'have' : record!.from
+        batch.set(staplesRef, { states: { [id]: state } }, { merge: true })
+      }
+      send(batch.commit())
+      return weekId
+    },
+
     moveSection(id, step) {
       return transact(async (_tx, catalog) => {
         const order = moveInOrder(completeSectionOrder(catalog.sectionOrder?.order), id, step)
@@ -896,18 +1032,19 @@ export async function openRepository(
     },
 
     async exportAll() {
-      const [{ dishes, ingredients, sectionOrder }, weeks] = await Promise.all([
+      const [{ dishes, ingredients, sectionOrder }, weeks, staples] = await Promise.all([
         readCatalog(),
         readWeeks(),
+        readStaples(),
       ])
       const last = lastWeek.get()
       const settings: Setting[] = []
       if (sectionOrder) settings.push({ id: 'sectionOrder', ...sectionOrder })
       if (last) settings.push({ id: 'lastWeek', ...last })
-      return { dishes, ingredients, weeks, settings }
+      return { dishes, ingredients, weeks, settings, staples }
     },
 
-    async replaceAll({ dishes, ingredients, weeks, settings }) {
+    async replaceAll({ dishes, ingredients, weeks, settings, staples }) {
       const order = settings.find((s) => s.id === 'sectionOrder')
       const last = settings.find((s) => s.id === 'lastWeek')
       const now = new Date().toISOString()
@@ -922,6 +1059,8 @@ export async function openRepository(
           const marks = toShoppingDoc(shopping ?? EMPTY_SHOPPING, now)
           tx.set(shoppingRef(week.id), clean({ ...marks, rev }))
         }
+        // 常備品に対応する前のファイルなら、今の常備品をそのまま残す
+        if (staples) tx.set(staplesRef, toStaplesDoc(staples))
         const next: Catalog = {
           ops: old.ops,
           dishes,

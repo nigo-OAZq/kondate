@@ -42,6 +42,11 @@ async function fill() {
   }
   await repo.moveSection('fish', -1)
   await repo.rememberWeek(id)
+  const [spinach, wakame] = (await repo.load()).staples
+  await repo.setStapleState(spinach!.id, 'low')
+  await repo.setStapleBought(START, spinach!.id, true)
+  await repo.setStapleState(wakame!.id, 'out')
+  await repo.setAtHome(id, '玉ねぎ', false)
   today = START
   await repo.deleteDish(curry!.id)
 }
@@ -62,7 +67,7 @@ describe('書き出しと読み込み', () => {
     await otherCloud.close()
   })
   it('読み込む前にあったデータは残らない', async () => {
-    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [] }
+    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [], staples: [] }
     await fill()
     await repo.replaceAll(parseBackup(toBackupText(empty)).data)
     expect(await repo.exportAll()).toEqual(empty)
@@ -123,8 +128,10 @@ describe('2人で共有する前に書き出したファイル', () => {
   it('印や手で足した物の並び順も含めて読み込め、相手にも同じ物が見える', async () => {
     const wife = await cloud.open(() => today, WIFE)
     await fill()
+    const { staples } = await repo.exportAll()
     await repo.replaceAll(parseBackup(JSON.stringify(old)).data)
-    expect(await repo.exportAll()).toEqual(old.data)
+    // 常備品に対応する前のファイルなので、今の常備品は残る
+    expect(await repo.exportAll()).toEqual({ ...old.data, staples })
     await expect
       .poll(async () => {
         const { dishes, ingredients, weeks } = await wife.exportAll()
@@ -164,7 +171,7 @@ describe('おかしなファイルは断る', () => {
     expect(() => parseBackup(text)).toThrow('このアプリで書き出したファイルではありません')
   })
   it('新しい版のファイルは、その旨を伝える', () => {
-    expect(() => parseBackup('{"app":"kondate","format":3}')).toThrow('新しい版')
+    expect(() => parseBackup('{"app":"kondate","format":4}')).toThrow('新しい版')
   })
 
   const damages: [string, (data: any) => void][] = [
@@ -180,6 +187,10 @@ describe('おかしなファイルは断る', () => {
     ['当時の記録が欠けている', (d) => delete d.weeks[0].snapshot.ingredients],
     ['チェックの量がおかしい', (d) => (d.weeks[1].shopping.checks.find((c: any) => c.unit).amount = null)],
     ['手で足した物の名前がない', (d) => (d.weeks[1].shopping.extras[0].name = '')],
+    ['常備品がない', (d) => delete d.staples],
+    ['常備品の状態がおかしい', (d) => (d.staples[0].state = 'x')],
+    ['常備品のIDが重複', (d) => d.staples.push(d.staples[0])],
+    ['買った常備品の戻す状態がおかしい', (d) => (d.weeks[1].shopping.bought[0].from = 'have')],
     ['知らない設定', (d) => (d.settings[0].id = 'x')],
   ]
   it.each(damages)('%s', async (_name, damage) => {

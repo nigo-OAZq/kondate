@@ -13,8 +13,9 @@ interface Props {
   onLogOut(): Promise<void>
 }
 
-const describe = (data: { dishes: unknown[]; weeks: unknown[] }) =>
-  `料理${data.dishes.length}品、献立${data.weeks.length}週分`
+const describe = (data: { dishes: unknown[]; weeks: unknown[]; staples?: unknown[] }) =>
+  `料理${data.dishes.length}品、献立${data.weeks.length}週分` +
+  (data.staples ? `、常備品${data.staples.length}個` : '')
 
 export function SettingsView({ data, repository, onReplaced, onLogOut }: Props) {
   const [file, setFile] = useState<File>()
@@ -199,7 +200,7 @@ export function SettingsView({ data, repository, onReplaced, onLogOut }: Props) 
 
       {incoming && (
         <ConfirmDialog
-          message={`2人で共有しているデータ（${describe(data)}）を消して、${new Date(incoming.exportedAt).toLocaleString('ja-JP')}に書き出したデータ（${describe(incoming.data)}）に置き換えますか？ 相手の画面も置き換わります。元には戻せません。`}
+          message={`2人で共有しているデータ（${describe(data)}）を消して、${new Date(incoming.exportedAt).toLocaleString('ja-JP')}に書き出したデータ（${describe(incoming.data)}）に置き換えますか？ 相手の画面も置き換わります。${incoming.data.staples ? '' : 'このファイルには常備品がないので、今の常備品はそのまま残ります。'}元には戻せません。`}
           confirmLabel="置き換える"
           onClose={() => setIncoming(undefined)}
           onConfirm={() => void replace(incoming)}

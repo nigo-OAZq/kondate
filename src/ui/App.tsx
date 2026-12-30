@@ -5,6 +5,7 @@ import { hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/w
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
 import { SettingsView } from './SettingsView'
+import { StaplesView } from './StaplesView'
 import { SyncNotice } from './SyncNotice'
 import { ShoppingView } from './ShoppingView'
 import { WeekView } from './WeekView'
@@ -14,6 +15,7 @@ import type { Selection, WeekScreenProps } from './useSelectedWeek'
 type View =
   | { name: 'week' }
   | { name: 'shopping' }
+  | { name: 'staples' }
   | { name: 'dishes' }
   | { name: 'settings' }
   | { name: 'form'; dish?: Dish }
@@ -21,6 +23,7 @@ type View =
 const TABS = [
   { name: 'week', label: '献立' },
   { name: 'shopping', label: '買い物' },
+  { name: 'staples', label: '常備品' },
   { name: 'dishes', label: '料理' },
   { name: 'settings', label: '設定' },
 ] as const
@@ -189,6 +192,9 @@ export function App({ repository: opening, onLogOut }: Props) {
       )}
       {view.name === 'week' && <WeekView key={advanced} {...weekProps} />}
       {view.name === 'shopping' && <ShoppingView key={advanced} {...weekProps} />}
+      {view.name === 'staples' && (
+        <StaplesView data={data} repository={repository} onChanged={reload} />
+      )}
       {view.name === 'dishes' && (
         <DishList
           dishes={data.dishes}

@@ -85,11 +85,38 @@ export interface ExtraItem {
   updatedAt: string
 }
 
+export type StapleState = 'have' | 'low' | 'out'
+
+/** 家に切らさず置いておきたい物 */
+export interface Staple {
+  id: string
+  name: string
+  /** 買う量。「1袋」など自由に書く。空でもよい */
+  amount: string
+  section: SectionId
+  state: StapleState
+  updatedAt: string
+}
+
+/** その週の買い物リストで買った常備品。後の編集や削除で変わらないように、内容も写しておく */
+export interface BoughtStaple {
+  /** 常備品のID */
+  id: string
+  name: string
+  amount: string
+  section: SectionId
+  /** チェックを外したときに戻す状態 */
+  from: 'low' | 'out'
+}
+
 export interface Shopping {
   checks: Check[]
   /** 「家にある」にした材料名 */
   atHome: string[]
   extras: ExtraItem[]
+  /** 同じ名前の常備品が「ある」でも、この週は買うことにした材料名 */
+  needed?: string[]
+  bought?: BoughtStaple[]
 }
 
 export interface Week {
@@ -121,6 +148,8 @@ export interface AllData {
   ingredients: Ingredient[]
   weeks: Week[]
   settings: Setting[]
+  /** 常備品に対応する前に書き出したファイルにはない */
+  staples?: Staple[]
 }
 
 /** 保存前の料理。材料はIDではなく名前で持つ。 */

@@ -1,4 +1,4 @@
-import type { Check, ExtraItem, Shopping } from '../domain/types'
+import type { BoughtStaple, Check, ExtraItem, Shopping } from '../domain/types'
 
 /**
  * 買い物リストの印の、保存先での形。
@@ -14,6 +14,9 @@ export interface ShoppingDoc {
    * extras と分けることで、相手が消した物にチェックしても、復活しない。
    */
   extraChecks?: Record<string, string>
+  needed?: Record<string, string>
+  /** キーは常備品のID */
+  bought?: Record<string, BoughtStaple>
 }
 
 // 材料名が「__」で始まると項目名に使えないので、前に文字を付ける
@@ -27,7 +30,11 @@ const byKey = <T>(map: Record<string, T> = {}): T[] =>
     .map(([, value]) => value)
 
 export function fromShoppingDoc(doc: ShoppingDoc): Shopping {
+  const needed = byKey(doc.needed)
+  const bought = byKey(doc.bought)
   return {
+    ...(needed.length > 0 && { needed }),
+    ...(bought.length > 0 && { bought }),
     checks: byKey(doc.checks),
     atHome: byKey(doc.atHome),
     extras: Object.values(doc.extras ?? {})
@@ -39,8 +46,13 @@ export function fromShoppingDoc(doc: ShoppingDoc): Shopping {
   }
 }
 
-export function toShoppingDoc({ checks, atHome, extras }: Shopping, now: string): ShoppingDoc {
+export function toShoppingDoc(
+  { checks, atHome, extras, needed = [], bought = [] }: Shopping,
+  now: string,
+): ShoppingDoc {
   return {
+    needed: Object.fromEntries(needed.map((name) => [homeKey(name), name])),
+    bought: Object.fromEntries(bought.map((b) => [b.id, b])),
     checks: Object.fromEntries(checks.map((c) => [checkKey(c), c])),
     atHome: Object.fromEntries(atHome.map((name) => [homeKey(name), name])),
     extras: Object.fromEntries(

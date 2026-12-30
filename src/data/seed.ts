@@ -43,6 +43,15 @@ export const SEED_SECTIONS: Record<string, SectionId> = {
   ごま油: 'pantry',
 }
 
+/** 最初から入れておく常備品 */
+export const SEED_STAPLES: { name: string; section: SectionId }[] = [
+  { name: '冷凍ほうれん草', section: 'frozen' },
+  { name: '乾燥わかめ', section: 'pantry' },
+  { name: '卵', section: 'dairy' },
+  { name: 'コンソメ', section: 'pantry' },
+  { name: '鶏がらスープの素', section: 'pantry' },
+]
+
 type SeedItem = [name: string, amount: number, unit: string] | [name: string, text: string]
 
 /** 定番の15品。すべて2人分 */

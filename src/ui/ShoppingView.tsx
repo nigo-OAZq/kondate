@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { buildLines, checkState, formatLine, shoppingOf } from '../domain/shopping'
+import { buildLines, formatLine, shoppingOf } from '../domain/shopping'
+import { splitLines, stapleRows } from '../domain/staples'
 import { SECTIONS, type ExtraItem } from '../domain/types'
 import { materialsOfWeek } from '../domain/week'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -17,17 +18,16 @@ export function ShoppingView(props: WeekScreenProps) {
   const [dialog, setDialog] = useState<'extra' | 'order'>()
   const [removing, setRemoving] = useState<ExtraItem>()
 
-  const { checks, atHome, extras } = shoppingOf(saved)
+  const shopping = shoppingOf(saved)
+  const { extras } = shopping
   const materials = saved ? materialsOfWeek(saved, data, today) : data
   const allLines = saved ? buildLines(saved, materials.dishes, materials.ingredients) : []
-  const lines = allLines
-    .filter((l) => !atHome.includes(l.name))
-    .map((line) => ({ line, ...checkState(line, checks) }))
-  const homeNames = [
-    ...new Set(allLines.filter((l) => atHome.includes(l.name)).map((l) => l.name)),
-  ]
-  const total = lines.length + extras.length
-  const left = lines.filter((l) => !l.checked).length + extras.filter((e) => !e.checked).length
+  const { listed: lines, home } = splitLines(allLines, shopping, data.staples, finished)
+  const homeNames = [...new Set(home.map((l) => l.name))]
+  const staples = stapleRows(data.staples, shopping.bought, finished)
+  const rows = [...lines, ...staples, ...extras]
+  const total = rows.length
+  const left = rows.filter((r) => !r.checked).length
 
   const close = () => {
     clearFailure()
@@ -79,7 +79,8 @@ export function ShoppingView(props: WeekScreenProps) {
       {data.sectionOrder.map((section) => {
         const sectionLines = lines.filter((l) => l.line.section === section)
         const sectionExtras = extras.filter((e) => e.section === section)
-        if (sectionLines.length + sectionExtras.length === 0) return null
+        const sectionStaples = staples.filter((s) => s.section === section)
+        if (sectionLines.length + sectionStaples.length + sectionExtras.length === 0) return null
         return (
           <section key={section} className="shop-section">
             <h3>{LABELS.get(section)}</h3>
@@ -118,6 +119,26 @@ export function ShoppingView(props: WeekScreenProps) {
                       家にある
                     </button>
                   )}
+                </li>
+              ))}
+              {sectionStaples.map((staple) => (
+                <li key={staple.id} className="shop-line">
+                  <label className={staple.checked ? 'checked' : undefined}>
+                    <input
+                      type="checkbox"
+                      checked={staple.checked}
+                      disabled={finished}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                        void run(() => repository.setStapleBought(startDate, staple.id, next))
+                      }}
+                    />
+                    <span className="shop-text">
+                      <span className="shop-name">{staple.name}</span>{' '}
+                      <span className="shop-amount">{staple.amount}</span>
+                    </span>
+                    <span className="staple-mark">常備品</span>
+                  </label>
                 </li>
               ))}
               {sectionExtras.map((extra) => (
@@ -163,7 +184,7 @@ export function ShoppingView(props: WeekScreenProps) {
                 <span className="shop-text">
                   <span className="shop-name">{name}</span>{' '}
                   <span className="shop-amount">
-                    {allLines
+                    {home
                       .filter((l) => l.name === name)
                       .map(formatLine)
                       .join('、')}

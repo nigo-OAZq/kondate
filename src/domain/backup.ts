@@ -1,9 +1,10 @@
+import { STAPLE_STATES } from './staples'
 import { SECTIONS, type AllData } from './types'
 import { MAX_SERVINGS, isValidDate } from './week'
 
 const APP = 'kondate'
-/** 2 で作り置きを追加した。1 のファイルは作り置きがないだけなので、そのまま読める */
-const FORMAT = 2
+/** 2 で作り置き、3 で常備品を追加した。前のファイルはそれがないだけなので、そのまま読める */
+const FORMAT = 3
 
 export interface Backup {
   app: typeof APP
@@ -73,6 +74,15 @@ function isMaterials(dishes: unknown, ingredients: unknown): boolean {
   )
 }
 
+const isGoods = (v: Fields) =>
+  isFilled(v.id) && isFilled(v.name) && isText(v.amount) && isSection(v.section)
+
+const isStaples = (v: unknown) =>
+  isListOf(
+    v,
+    (s) => isGoods(s) && STAPLE_STATES.some(({ id }) => id === s.state) && isText(s.updatedAt),
+  ) && isUnique(v, 'id')
+
 const isShopping = (v: unknown) =>
   isObject(v) &&
   isListOf(
@@ -93,7 +103,11 @@ const isShopping = (v: unknown) =>
       typeof e.checked === 'boolean' &&
       isText(e.updatedAt),
   ) &&
-  isUnique(v.extras, 'id')
+  isUnique(v.extras, 'id') &&
+  (v.needed === undefined || (Array.isArray(v.needed) && v.needed.every(isFilled))) &&
+  (v.bought === undefined ||
+    (isListOf(v.bought, (b) => isGoods(b) && (b.from === 'low' || b.from === 'out')) &&
+      isUnique(v.bought, 'id')))
 
 /** 前の週の作り置きも献立に入るので、週の一覧全体で照らし合わせる */
 function isWeeks(weeks: unknown, dishes: Fields[]): boolean {
@@ -168,14 +182,15 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    (file.format !== 1 && file.format !== FORMAT) ||
+    ![1, 2, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||
     !isMaterials(data.dishes, data.ingredients) ||
     !isWeeks(data.weeks, data.dishes as Fields[]) ||
     !isListOf(data.settings, isSetting) ||
-    !isUnique(data.settings, 'id')
+    !isUnique(data.settings, 'id') ||
+    !(data.staples === undefined ? file.format !== FORMAT : isStaples(data.staples))
   ) {
     throw new BackupError('ファイルが壊れているため、読み込めません')
   }

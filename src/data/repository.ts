@@ -5,6 +5,7 @@ import {
   getDocFromCache,
   getDocFromServer,
   getDocsFromCache,
+  getDocsFromServer,
   onSnapshot,
   runTransaction,
   setDoc,
@@ -354,7 +355,16 @@ export async function openRepository(
     const run = queue.then(async () => {
       const { result, written } = await runTransaction(db, work)
       // 保存は済んでいる。読み直しに失敗しても、後から届く変更で追いつく
-      await Promise.allSettled(written.map((ref) => getDocFromServer(ref)))
+      // 読み込みのように大量に変えたときは、1つずつだと遅いので、まとめて読む
+      await Promise.allSettled(
+        written.length > 10
+          ? [
+              getDocFromServer(catalogRef),
+              getDocsFromServer(collection(db, 'weeks')),
+              getDocsFromServer(collection(db, 'shopping')),
+            ]
+          : written.map((ref) => getDocFromServer(ref)),
+      )
       return result
     })
     queue = run.catch(() => {})

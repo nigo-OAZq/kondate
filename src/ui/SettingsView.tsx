@@ -119,7 +119,7 @@ export function SettingsView({ data, repository, onReplaced, onLogOut }: Props) 
       <section className="setting">
         <h2>バックアップ</h2>
         <p className="hint">
-          データは2人で共有しています。間違えて消したときに戻せるように、ときどき書き出してください。
+          データは2人で共有しています。間違えて消したときに戻せるように、ときどき書き出してください。ファイルから読み込むと、2人分のデータが置き換わります。
         </p>
         <button type="button" disabled={!file} onClick={() => void exportFile()}>
           ファイルに書き出す
@@ -193,7 +193,7 @@ export function SettingsView({ data, repository, onReplaced, onLogOut }: Props) 
 
       {incoming && (
         <ConfirmDialog
-          message={`今のデータ（${describe(data)}）を消して、${new Date(incoming.exportedAt).toLocaleString('ja-JP')}に書き出したデータ（${describe(incoming.data)}）に置き換えますか？ 元には戻せません。`}
+          message={`2人で共有しているデータ（${describe(data)}）を消して、${new Date(incoming.exportedAt).toLocaleString('ja-JP')}に書き出したデータ（${describe(incoming.data)}）に置き換えますか？ 相手の画面も置き換わります。元には戻せません。`}
           confirmLabel="置き換える"
           onClose={() => setIncoming(undefined)}
           onConfirm={() => void replace(incoming)}

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
 import type { AllData } from '../domain/types'
+import { addDays } from '../domain/week'
 import type { Repository } from './repository'
-import { createCloud, type Cloud } from './testCloud'
+import { createCloud, WIFE, type Cloud } from './testCloud'
 
 let today: string
 let repo: Repository
@@ -73,6 +74,89 @@ describe('書き出しと読み込み', () => {
     await expect(repo.replaceAll(broken)).rejects.toThrow()
     expect(await repo.exportAll()).toEqual(before)
   })
+})
+
+describe('2人で共有する前に書き出したファイル', () => {
+  /** 共有に対応する前の版が書き出した形。印は配列で、週の文書の中に入っている */
+  const old = {
+    app: 'kondate',
+    format: 2,
+    exportedAt: '2026-12-24T00:00:00.000Z',
+    data: {
+      ingredients: [{ id: 'i', name: 'なす', section: 'produce', updatedAt: 't' }],
+      dishes: [
+        {
+          id: 'd',
+          name: '焼きなす',
+          servings: 2,
+          items: [{ id: 'x', ingredientId: 'i', quantity: { kind: 'number', value: 3, unit: '本' } }],
+          createdAt: 't',
+          updatedAt: 't',
+        },
+      ],
+      weeks: [
+        {
+          id: 'w',
+          startDate: START,
+          meals: [{ id: 'm', date: START, dishId: 'd', servings: 2 }],
+          batches: [{ id: 'b', dishId: 'd', eaten: false, updatedAt: 't' }],
+          batchMeals: [{ id: 'bm', date: START, batchId: 'b' }],
+          shopping: {
+            checks: [{ name: 'なす', unit: '本', amount: 6 }],
+            atHome: ['__塩.`/__'],
+            extras: [
+              { id: 'z', name: '洗剤', amount: '', section: 'household', checked: true, updatedAt: 't1' },
+              { id: 'a', name: 'ラップ', amount: '2本', section: 'household', checked: false, updatedAt: 't2' },
+            ],
+          },
+          createdAt: 't',
+          updatedAt: 't',
+        },
+      ],
+      settings: [
+        { id: 'sectionOrder', order: ['meat', 'produce'], updatedAt: 't' },
+        { id: 'lastWeek', weekId: 'w', updatedAt: 't' },
+      ],
+    },
+  }
+
+  it('印や手で足した物の並び順も含めて読み込め、相手にも同じ物が見える', async () => {
+    const wife = await cloud.open(() => today, WIFE)
+    await fill()
+    await repo.replaceAll(parseBackup(JSON.stringify(old)).data)
+    expect(await repo.exportAll()).toEqual(old.data)
+    await expect
+      .poll(async () => {
+        const { dishes, ingredients, weeks } = await wife.exportAll()
+        return { dishes, ingredients, weeks }
+      })
+      .toEqual({
+        dishes: old.data.dishes,
+        ingredients: old.data.ingredients,
+        weeks: old.data.weeks,
+      })
+    wife.close()
+  })
+  it('5年分を超える週があっても、読み込みと置き換えができる', async () => {
+    const [week] = old.data.weeks
+    const many = (prefix: string): AllData =>
+      ({
+        ...old.data,
+        settings: [],
+        weeks: Array.from({ length: 300 }, (_, i) => ({
+          ...week,
+          id: `${prefix}${i}`,
+          startDate: addDays(START, i * 7),
+          batches: [],
+          batchMeals: [],
+        })),
+      }) as AllData
+    await repo.replaceAll(many('a'))
+    await repo.replaceAll(many('b'))
+    const { weeks } = await repo.load()
+    expect(weeks).toHaveLength(300)
+    expect(weeks.every((w) => w.id.startsWith('b'))).toBe(true)
+  }, 20_000)
 })
 
 describe('おかしなファイルは断る', () => {

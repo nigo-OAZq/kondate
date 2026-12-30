@@ -61,5 +61,5 @@ export function Root({ session }: { session: Session }) {
       </main>
     )
   }
-  return <App repository={state.repository} onLogOut={logOut} />
+  return <App repository={state.repository} onLogOut={logOut} onRead={session.readRecipe} />
 }

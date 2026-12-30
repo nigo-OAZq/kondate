@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Data, MealSlot, Repository } from '../data/repository'
+import type { ReadRecipe } from '../domain/recipe'
 import type { Dish } from '../domain/types'
 import { formatDate, hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
@@ -34,9 +35,11 @@ const TABS = [
 interface Props {
   repository: Promise<Repository>
   onLogOut(): Promise<void>
+  /** スクショからレシピを読み取る */
+  onRead(images: File[]): Promise<ReadRecipe>
 }
 
-export function App({ repository: opening, onLogOut }: Props) {
+export function App({ repository: opening, onLogOut, onRead }: Props) {
   // today も一緒に持ち、日付をまたいで画面に戻ったときに更新する
   const [state, setState] = useState<{ repository: Repository; data: Data; today: string }>()
   const [loadFailed, setLoadFailed] = useState(false)
@@ -159,6 +162,7 @@ export function App({ repository: opening, onLogOut }: Props) {
             addTo &&
             `保存すると、${addTo.date ? `${formatDate(addTo.date)}の献立` : 'この週の作り置き'}にも入ります。`
           }
+          onRead={dish ? undefined : onRead}
           onSave={async (draft) => {
             const weekId = await repository.saveDish(draft, addTo)
             await reload()

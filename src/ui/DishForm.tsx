@@ -17,6 +17,7 @@ import {
   type Ingredient,
   type SectionId,
 } from '../domain/types'
+import { ReadError, describeServings, toRows, type ReadRecipe } from '../domain/recipe'
 import { ConfirmDialog } from './ConfirmDialog'
 
 const UNITS = ['個', '本', '枚', 'g', 'ml', '大さじ', '小さじ', '丁', '束', '袋', 'パック', '切れ', 'かけ', '玉', '箱', '缶']
@@ -29,6 +30,8 @@ interface Props {
   planned: boolean
   /** 見出しの下に出す案内 */
   note?: string
+  /** スクショからレシピを読み取る。新しい料理のときだけ渡す */
+  onRead?: (images: File[]) => Promise<ReadRecipe>
   onSave(draft: DishDraft): Promise<void>
   onDelete?: () => Promise<void>
   onCancel(): void
@@ -64,7 +67,7 @@ function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormVa
   }
 }
 
-export function DishForm({ dish, ingredients, planned, note, onSave, onDelete, onCancel }: Props) {
+export function DishForm({ dish, ingredients, planned, note, onRead, onSave, onDelete, onCancel }: Props) {
   const [initial] = useState(() => toFormValues(dish, ingredients))
   const [seenSections] = useState(() =>
     Object.fromEntries(ingredients.map((i) => [i.name, i.section])),
@@ -75,6 +78,38 @@ export function DishForm({ dish, ingredients, planned, note, onSave, onDelete, o
   const [asking, setAsking] = useState<'delete' | 'discard'>()
   const busy = useRef(false)
   const [saving, setSaving] = useState(false)
+
+  // 読み取っている間に「やめる」を押せるように、保存中とは分ける
+  const [reading, setReading] = useState(false)
+  const [readNote, setReadNote] = useState('')
+  const [readFailure, setReadFailure] = useState('')
+  /** 今の入力を置き換えてよいか、確かめている画像 */
+  const [replacing, setReplacing] = useState<File[]>()
+
+  const read = async (images: File[]) => {
+    if (!onRead) return
+    setReading(true)
+    setReadNote('')
+    setReadFailure('')
+    try {
+      const recipe = await onRead(images)
+      setValues({ name: recipe.name, rows: toRows(recipe, ingredients) })
+      setErrors({ rows: {} })
+      setFailure('')
+      setReadNote(describeServings(recipe.servings))
+    } catch (error) {
+      console.error(error)
+      setReadFailure(
+        error instanceof ReadError
+          ? `${error.message}。`
+          : '読み取れませんでした。電波のある所で、もう一度試してください。',
+      )
+    } finally {
+      setReading(false)
+    }
+  }
+  const isBlank =
+    values.name.trim() === '' && values.rows.every((r) => `${r.name}${r.amount}${r.unit}`.trim() === '')
 
   const setRows = (update: (rows: FormRow[]) => FormRow[]) =>
     setValues((v) => ({ ...v, rows: update(v.rows) }))
@@ -129,113 +164,158 @@ export function DishForm({ dish, ingredients, planned, note, onSave, onDelete, o
         </header>
         {note && <p className="hint">{note}</p>}
 
-        <label className="field">
-          <span>料理名</span>
-          <input
-            value={values.name}
-            maxLength={50}
-            aria-invalid={!!errors.name}
-            onChange={(e) => {
-              const name = e.target.value
-              setValues((v) => ({ ...v, name }))
-            }}
-          />
-          {errors.name && <span className="error">{errors.name}</span>}
-        </label>
+        {onRead && (
+          <section className="import" aria-label="スクショから読み取る">
+            <label className="import-button">
+              {reading ? '読み取っています…' : 'スクショから読み取る'}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={reading || saving}
+                onChange={(e) => {
+                  const images = [...(e.target.files ?? [])]
+                  // 同じ画像を選び直しても、もう一度読み取れるようにする
+                  e.target.value = ''
+                  if (images.length === 0) return
+                  if (isBlank) void read(images)
+                  else setReplacing(images)
+                }}
+              />
+            </label>
+            <p role="status" className={readNote ? 'done' : 'hint'}>
+              {readNote
+                ? `${readNote}間違いがないか確かめてから、保存してください。`
+                : 'レシピの画像を5枚まで選べます。料理名と材料が、下の欄に入ります。'}
+            </p>
+            {readFailure && (
+              <p className="error" role="alert">
+                {readFailure}
+              </p>
+            )}
+            <p className="fine-print">
+              画像は読み取りのためにGoogleへ送られ、製品の改善に使われることがあります。個人的な内容が写った画像は選ばないでください。reCAPTCHAで保護されており、Googleの
+              <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">
+                プライバシーポリシー
+              </a>
+              と
+              <a href="https://policies.google.com/terms" target="_blank" rel="noreferrer">
+                利用規約
+              </a>
+              が適用されます。
+            </p>
+          </section>
+        )}
 
-        <h2>材料</h2>
-        <p className="hint">売り場は材料ごとに共通です。変えると、ほかの料理にも反映されます。</p>
-        <datalist id="ingredient-names">
-          {ingredients.map((i) => (
-            <option key={i.id} value={i.name} />
-          ))}
-        </datalist>
-        <datalist id="units">
-          {UNITS.map((u) => (
-            <option key={u} value={u} />
-          ))}
-        </datalist>
+        <div inert={reading}>
+          <label className="field">
+            <span>料理名</span>
+            <input
+              value={values.name}
+              maxLength={50}
+              aria-invalid={!!errors.name}
+              onChange={(e) => {
+                const name = e.target.value
+                setValues((v) => ({ ...v, name }))
+              }}
+            />
+            {errors.name && <span className="error">{errors.name}</span>}
+          </label>
 
-        <ul className="rows">
-          {values.rows.map((row, index) => {
-            const rowErrors = errors.rows[row.key]
-            const label = `材料${index + 1}`
-            const noUnit = isTextAmount(row.amount)
-            return (
-              <li key={row.key} className="row">
-                <label className="row-name">
-                  <span>材料名</span>
-                  <input
-                    list="ingredient-names"
-                    value={row.name}
-                    maxLength={50}
-                    aria-label={`${label}の材料名`}
-                    aria-invalid={!!rowErrors?.name}
-                    onChange={(e) => {
-                      const name = e.target.value
-                      setRows((rows) => renameRow(rows, row.key, name, ingredients))
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="remove"
-                  aria-label={`${label}を消す`}
-                  onClick={() => setRows((rows) => rows.filter((r) => r.key !== row.key))}
-                >
-                  ×
-                </button>
-                <label className="row-amount">
-                  <span>数量</span>
-                  <input
-                    value={row.amount}
-                    maxLength={20}
-                    placeholder="2 / 適量"
-                    aria-label={`${label}の数量`}
-                    aria-invalid={!!rowErrors?.amount}
-                    onChange={(e) => patchRow(row.key, { amount: e.target.value })}
-                  />
-                </label>
-                <label className="row-unit">
-                  <span>単位</span>
-                  <input
-                    list="units"
-                    value={noUnit ? '' : row.unit}
-                    maxLength={10}
-                    disabled={noUnit}
-                    aria-label={`${label}の単位`}
-                    onChange={(e) => patchRow(row.key, { unit: e.target.value })}
-                  />
-                </label>
-                <label className="row-section">
-                  <span>売り場</span>
-                  <select
-                    value={row.section}
-                    aria-label={`${label}の売り場`}
-                    onChange={(e) => {
-                      const section = e.target.value as SectionId
-                      setRows((rows) => changeSection(rows, row.key, section))
-                    }}
+          <h2>材料</h2>
+          <p className="hint">売り場は材料ごとに共通です。変えると、ほかの料理にも反映されます。</p>
+          <datalist id="ingredient-names">
+            {ingredients.map((i) => (
+              <option key={i.id} value={i.name} />
+            ))}
+          </datalist>
+          <datalist id="units">
+            {UNITS.map((u) => (
+              <option key={u} value={u} />
+            ))}
+          </datalist>
+
+          <ul className="rows">
+            {values.rows.map((row, index) => {
+              const rowErrors = errors.rows[row.key]
+              const label = `材料${index + 1}`
+              const noUnit = isTextAmount(row.amount)
+              return (
+                <li key={row.key} className="row">
+                  <label className="row-name">
+                    <span>材料名</span>
+                    <input
+                      list="ingredient-names"
+                      value={row.name}
+                      maxLength={50}
+                      aria-label={`${label}の材料名`}
+                      aria-invalid={!!rowErrors?.name}
+                      onChange={(e) => {
+                        const name = e.target.value
+                        setRows((rows) => renameRow(rows, row.key, name, ingredients))
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="remove"
+                    aria-label={`${label}を消す`}
+                    onClick={() => setRows((rows) => rows.filter((r) => r.key !== row.key))}
                   >
-                    {SECTIONS.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {(rowErrors?.name ?? rowErrors?.amount) && (
-                  <p className="error">
-                    {[rowErrors?.name, rowErrors?.amount].filter(Boolean).join('。')}
-                  </p>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-        <button type="button" className="add-row" onClick={() => setRows((r) => [...r, emptyRow()])}>
-          材料を足す
-        </button>
+                    ×
+                  </button>
+                  <label className="row-amount">
+                    <span>数量</span>
+                    <input
+                      value={row.amount}
+                      maxLength={20}
+                      placeholder="2 / 適量"
+                      aria-label={`${label}の数量`}
+                      aria-invalid={!!rowErrors?.amount}
+                      onChange={(e) => patchRow(row.key, { amount: e.target.value })}
+                    />
+                  </label>
+                  <label className="row-unit">
+                    <span>単位</span>
+                    <input
+                      list="units"
+                      value={noUnit ? '' : row.unit}
+                      maxLength={10}
+                      disabled={noUnit}
+                      aria-label={`${label}の単位`}
+                      onChange={(e) => patchRow(row.key, { unit: e.target.value })}
+                    />
+                  </label>
+                  <label className="row-section">
+                    <span>売り場</span>
+                    <select
+                      value={row.section}
+                      aria-label={`${label}の売り場`}
+                      onChange={(e) => {
+                        const section = e.target.value as SectionId
+                        setRows((rows) => changeSection(rows, row.key, section))
+                      }}
+                    >
+                      {SECTIONS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {(rowErrors?.name ?? rowErrors?.amount) && (
+                    <p className="error">
+                      {[rowErrors?.name, rowErrors?.amount].filter(Boolean).join('。')}
+                    </p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          <button type="button" className="add-row" onClick={() => setRows((r) => [...r, emptyRow()])}>
+            材料を足す
+          </button>
+        </div>
 
         {onDelete && (
           <button type="button" className="delete-dish" disabled={saving} onClick={() => setAsking('delete')}>
@@ -252,7 +332,7 @@ export function DishForm({ dish, ingredients, planned, note, onSave, onDelete, o
           <button type="button" disabled={saving} onClick={cancel}>
             やめる
           </button>
-          <button type="submit" className="primary" disabled={saving}>
+          <button type="submit" className="primary" disabled={saving || reading}>
             {saving ? '保存中…' : '保存'}
           </button>
         </footer>
@@ -270,6 +350,17 @@ export function DishForm({ dish, ingredients, planned, note, onSave, onDelete, o
           onConfirm={() => {
             setAsking(undefined)
             void run(onDelete, '削除できませんでした。もう一度試してください。')
+          }}
+        />
+      )}
+      {replacing && (
+        <ConfirmDialog
+          message="今の入力を消して、読み取った内容に置き換えますか？"
+          confirmLabel="置き換える"
+          onClose={() => setReplacing(undefined)}
+          onConfirm={() => {
+            setReplacing(undefined)
+            void read(replacing)
           }}
         />
       )}

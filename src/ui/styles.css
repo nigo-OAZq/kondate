@@ -871,6 +871,57 @@ dialog p {
   margin-top: 8px;
 }
 
+.import {
+  margin: 0 0 24px;
+}
+
+.import-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border-radius: 999px;
+  background: var(--soft);
+  cursor: pointer;
+}
+
+/* 読み上げとキーボードで使えるように、消さずに重ねて透明にする */
+.import-button input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.import-button:has(:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.import-button:has(:disabled) {
+  color: var(--muted);
+}
+
+.import p {
+  margin: 8px 0 0;
+}
+
+.fine-print {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fine-print a {
+  color: inherit;
+}
+
+/* 右下に重なって保存ボタンを隠すので消す。代わりの案内を .fine-print に書いている */
+.grecaptcha-badge {
+  visibility: hidden;
+}
+
 .picker-add {
   width: 100%;
   margin: 12px 0 4px;

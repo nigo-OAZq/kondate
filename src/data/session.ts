@@ -15,7 +15,8 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
 } from 'firebase/firestore'
-import { firebaseConfig } from './firebaseConfig'
+import type { ReadRecipe } from '../domain/recipe'
+import { firebaseConfig, recaptchaSiteKey } from './firebaseConfig'
 import { localLastWeek } from './lastWeek'
 import { openRepository, type Repository } from './repository'
 
@@ -35,6 +36,8 @@ export interface Session {
   /** 端末に残した共有データの控えを消す。ログインしていないときに、開く前にだけ使える */
   clearCopy(): Promise<void>
   open(uid: string, onLost: () => void): Promise<Repository>
+  /** スクショからレシピを読み取る。できない理由は ReadError で伝える */
+  readRecipe(images: File[]): Promise<ReadRecipe>
 }
 
 const LAST_USER = 'kondate-user'
@@ -77,7 +80,7 @@ function hurryStartup(ready: () => Promise<void>) {
 export function startSession(): Session {
   // エミュレーターは、--mode emulator を付けて動かしたときだけ使う。公開用のビルドには入らない
   const emulator = import.meta.env.MODE === 'emulator'
-  const config = emulator ? { projectId: 'demo-kondate', apiKey: 'fake' } : firebaseConfig
+  const config = emulator ? { projectId: 'demo-kondate', apiKey: 'fake', appId: 'fake' } : firebaseConfig
 
   const app = initializeApp(config)
   // getAuth は、使わないポップアップ用の部品を起動のたびに読み込んで待つので、使わない
@@ -130,6 +133,11 @@ export function startSession(): Session {
       }
       localStorage.setItem(LAST_USER, uid)
       return openRepository(db, { onLost })
+    },
+    async readRecipe(images) {
+      // 普段は使わない大きな部品なので、使うときに読み込む
+      const { readRecipe } = await import('./recipeReader')
+      return readRecipe(app, emulator ? undefined : recaptchaSiteKey, images)
     },
   }
 }

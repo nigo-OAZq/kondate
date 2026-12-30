@@ -13,3 +13,9 @@ export const firebaseConfig: FirebaseOptions = {
   messagingSenderId: '381589832734',
   appId: '1:381589832734:web:4da92d8b6efea0a7119a0f',
 }
+
+/**
+ * スクショの読み取りを、公開しているこのアプリからだけ使えるようにする、App Check用のサイトキー。
+ * これも公開される値で、秘密ではない。対になる秘密の鍵は、ここへ書かない。
+ */
+export const recaptchaSiteKey = ''

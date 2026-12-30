@@ -12,6 +12,7 @@ import {
 import { BatchSection } from './BatchSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { DishPicker } from './DishPicker'
+import { MoveMealDialog } from './MoveMealDialog'
 import { StartDateDialog } from './StartDateDialog'
 import { WeekNav } from './WeekNav'
 import { useSelectedWeek, type WeekScreenProps } from './useSelectedWeek'
@@ -49,6 +50,7 @@ export function WeekView(props: Props) {
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
   const [removingBatch, setRemovingBatch] = useState<string>()
+  const [movingId, setMovingId] = useState<string>()
   const [changingStart, setChangingStart] = useState(false)
 
   const dates = weekDates(startDate)
@@ -106,6 +108,8 @@ export function WeekView(props: Props) {
         ? repository.removeBatchMeal(saved.id, meal.id)
         : repository.addBatchMeal(startDate, date, batchId)
     })
+
+  const moving = meals.find((m) => m.id === movingId)
 
   return (
     <main>
@@ -218,6 +222,17 @@ export function WeekView(props: Props) {
                           <span className="stepper">
                             <button
                               type="button"
+                              className="move"
+                              aria-label={`${formatDate(date)}の${name}の日を変える`}
+                              onClick={() => {
+                                pin()
+                                setMovingId(meal.id)
+                              }}
+                            >
+                              日を変える
+                            </button>
+                            <button
+                              type="button"
                               className="remove"
                               aria-label={`${name}を外す`}
                               onClick={() => void run(() => repository.removeMeal(saved.id, meal.id))}
@@ -276,6 +291,19 @@ export function WeekView(props: Props) {
           onConfirm={() => {
             setRemovingBatch(undefined)
             removeBatch(removingBatch)
+          }}
+        />
+      )}
+      {moving && saved && (
+        <MoveMealDialog
+          name={dishById.get(moving.dishId)?.name ?? ''}
+          dates={dates}
+          current={moving.date}
+          taken={meals.filter((m) => m.dishId === moving.dishId).map((m) => m.date)}
+          onClose={() => setMovingId(undefined)}
+          onMove={(date) => {
+            setMovingId(undefined)
+            void run(() => repository.moveMeal(saved.id, moving.id, date))
           }}
         />
       )}

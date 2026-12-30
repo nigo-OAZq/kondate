@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
-import { buildLines, checkState, formatLine } from '../domain/shopping'
 import type { Dish } from '../domain/types'
-import { allBatches, isPlanned, leftoversAt, materialsOfWeek } from '../domain/week'
+import { allBatches, isPlanned, leftoversAt } from '../domain/week'
 import type { LastWeek } from './lastWeek'
 import type { Repository } from './repository'
+import { readList } from './testList'
 import { createCloud, HUSBAND, memoryLastWeek, type Cloud } from './testCloud'
 
 const FIRST = '2026-12-27'
@@ -46,15 +46,7 @@ afterEach(async () => {
 const weekAt = async (startDate: string) =>
   (await repo.load()).weeks.find((w) => w.startDate === startDate)!
 const batchAt = async (startDate: string) => (await weekAt(startDate)).batches![0]!
-/** その週の買い物リスト */
-async function linesAt(startDate: string) {
-  const data = await repo.load()
-  const week = data.weeks.find((w) => w.startDate === startDate)!
-  const { dishes, ingredients } = materialsOfWeek(week, data, today)
-  return buildLines(week, dishes, ingredients)
-}
-const list = async (startDate: string) =>
-  (await linesAt(startDate)).map((l) => `${l.name} ${formatLine(l)}`)
+const list = async () => (await readList(repo, today)).list
 async function leftovers(startDate: string) {
   const data = await repo.load()
   return leftoversAt(startDate, allBatches(data.weeks, data, today)).map((l) => `${l.weekStart} ${l.name}`)
@@ -72,7 +64,7 @@ describe('作り置き枠', () => {
     const id = await repo.addBatch(FIRST, salad.id)
     await repo.removeBatch(id, (await batchAt(FIRST)).id)
     expect((await weekAt(FIRST)).batches).toEqual([])
-    expect(await list(FIRST)).toEqual([])
+    expect(await list()).toEqual([])
   })
   it('終わった週では、足すのも外すのもできない', async () => {
     const id = await repo.addBatch(FIRST, salad.id)
@@ -88,29 +80,21 @@ describe('作り置き枠', () => {
 })
 
 describe('買い物リスト', () => {
-  it('登録した分量のまま、入れた週にだけ1回入る', async () => {
+  it('登録した分量のまま、1回だけ入る。同じ料理が献立にもあれば合算する', async () => {
     await repo.addBatch(FIRST, salad.id)
-    await repo.addExtra(SECOND, { name: '洗剤', amount: '', section: 'household' })
-    expect(await list(FIRST)).toEqual(['テスト芋 3個', 'テスト塩 適量'])
-    expect(await list(SECOND)).toEqual([])
+    expect(await list()).toEqual(['テスト芋 3個', 'テスト塩 適量'])
+    await repo.addMeal(SECOND, SECOND, salad.id)
+    expect(await list()).toEqual(['テスト芋 6個', 'テスト塩 適量'])
   })
-  it('同じ料理が日付のある献立にもあれば合算し、増えたらチェックが外れる', async () => {
-    const id = await repo.addMeal(FIRST, FIRST, salad.id)
-    const before = (await linesAt(FIRST)).find((l) => l.name === 'テスト芋')!
-    await repo.setChecked(id, before, true)
-    await repo.addBatch(FIRST, salad.id)
-    expect(await list(FIRST)).toEqual(['テスト芋 6個', 'テスト塩 適量'])
-    const after = (await linesAt(FIRST)).find((l) => l.name === 'テスト芋')!
-    const { checks } = (await weekAt(FIRST)).shopping!
-    expect(checkState(after, checks)).toEqual({ checked: false, increasedFrom: '3個' })
-  })
-  it('食べきっても、開始日を変えても、その週のリストは変わらない', async () => {
+  it('食べきっても、開始日を変えても、チェックは残り、リストは変わらない', async () => {
     const id = await repo.addBatch(FIRST, salad.id)
-    const before = await list(FIRST)
+    await repo.setChecked((await readList(repo, today)).listed[0]!.parts, true)
+    const before = await list()
+    expect(before).toEqual(['テスト芋 3個✓', 'テスト塩 適量'])
     await repo.setEaten(id, (await batchAt(FIRST)).id, true)
-    expect(await list(FIRST)).toEqual(before)
+    expect(await list()).toEqual(before)
     await repo.changeStartDate(id, '2026-12-28')
-    expect(await list('2026-12-28')).toEqual(before)
+    expect(await list()).toEqual(before)
   })
 })
 
@@ -158,10 +142,9 @@ describe('作り置きを日付の献立に入れる', () => {
     await repo.addBatchMeal(SECOND, SECOND, id)
     expect(await daysAt(FIRST)).toEqual([FIRST, '2026-12-28'])
     expect(await daysAt(SECOND)).toEqual([SECOND])
-    expect(await list(FIRST)).toEqual(['テスト芋 3個', 'テスト塩 適量'])
-    expect(await list(SECOND)).toEqual([])
+    expect(await list()).toEqual(['テスト芋 3個', 'テスト塩 適量'])
     await repo.addMeal(SECOND, SECOND, salad.id)
-    expect(await list(SECOND)).toEqual(['テスト芋 3個', 'テスト塩 適量'])
+    expect(await list()).toEqual(['テスト芋 6個', 'テスト塩 適量'])
   })
   it('食べきっても日付には残り、新しくは入れられない。日付からだけ外せる', async () => {
     const weekId = await repo.addBatch(FIRST, salad.id)
@@ -229,13 +212,12 @@ describe('料理の編集と削除', () => {
     today = SECOND
     await saveSalad('ポテサラ改', 5, salad.id)
     expect(await leftovers(THIRD)).toEqual([`${FIRST} ポテサラ`, `${SECOND} ポテサラ改`])
-    expect(await list(FIRST)).toContain('テスト芋 3個')
-    expect(await list(SECOND)).toContain('テスト芋 5個')
+    expect(await list()).toContain('テスト芋 5個')
 
     await repo.deleteDish(salad.id)
     expect((await weekAt(SECOND)).batches).toEqual([])
     expect(await leftovers(THIRD)).toEqual([`${FIRST} ポテサラ`])
-    expect(await list(FIRST)).toContain('テスト芋 3個')
+    expect(await list()).toEqual([])
     await repo.setEaten(id, (await batchAt(FIRST)).id, true)
     expect(await leftovers(THIRD)).toEqual([])
   })

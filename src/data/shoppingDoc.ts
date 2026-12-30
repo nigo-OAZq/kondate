@@ -1,42 +1,41 @@
-import type { BoughtStaple, Check, ExtraItem, Shopping } from '../domain/types'
+import type { BoughtStaple, ExtraItem, ItemMark, Shopping, SourceMarks } from '../domain/types'
+
+/**
+ * 買い物リストの印の文書の名前。前の版のアプリは、同じ集まりに週ごとの文書を作っていた。
+ * その文書はもう読まない。
+ */
+export const SHOPPING_ID = 'list'
 
 /**
  * 買い物リストの印の、保存先での形。
  * 2人が別々の行を同時に変えても消し合わないように、配列ではなく行ごとの項目にする。
  */
 export interface ShoppingDoc {
-  checks?: Record<string, Check>
-  atHome?: Record<string, string>
+  /** 読み込みで置き換えたときの番号 */
+  rev?: number
+  sources?: Record<string, Partial<SourceMarks>>
   /** order は並び順 */
-  extras?: Record<string, Omit<ExtraItem, 'checked'> & { order: number }>
+  extras?: Record<string, ExtraDoc>
   /**
    * 手で足した物のチェック。値はチェックした日時。
    * extras と分けることで、相手が消した物にチェックしても、復活しない。
    */
   extraChecks?: Record<string, string>
-  needed?: Record<string, string>
   /** キーは常備品のID */
   bought?: Record<string, BoughtStaple>
 }
 
-// 材料名が「__」で始まると項目名に使えないので、前に文字を付ける
-export const checkKey = ({ name, unit }: Pick<Check, 'name' | 'unit'>) =>
-  `c${JSON.stringify([name, unit])}`
-export const homeKey = (name: string) => `h${name}`
-
-const byKey = <T>(map: Record<string, T> = {}): T[] =>
-  Object.entries(map)
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([, value]) => value)
+type ExtraDoc = Omit<ExtraItem, 'checked'> & { order: number }
 
 export function fromShoppingDoc(doc: ShoppingDoc): Shopping {
-  const needed = byKey(doc.needed)
-  const bought = byKey(doc.bought)
   return {
-    ...(needed.length > 0 && { needed }),
-    ...(bought.length > 0 && { bought }),
-    checks: byKey(doc.checks),
-    atHome: byKey(doc.atHome),
+    sources: Object.fromEntries(
+      Object.entries(doc.sources ?? {}).map(([id, { until = '', items = {}, home = {} }]) => [
+        id,
+        { until, items, home },
+      ]),
+    ),
+    bought: Object.values(doc.bought ?? {}).sort((a, b) => (a.id < b.id ? -1 : 1)),
     extras: Object.values(doc.extras ?? {})
       .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1))
       .map(({ order: _order, ...extra }) => {
@@ -46,15 +45,10 @@ export function fromShoppingDoc(doc: ShoppingDoc): Shopping {
   }
 }
 
-export function toShoppingDoc(
-  { checks, atHome, extras, needed = [], bought = [] }: Shopping,
-  now: string,
-): ShoppingDoc {
+export function toShoppingDoc({ sources, extras, bought }: Shopping, now: string): ShoppingDoc {
   return {
-    needed: Object.fromEntries(needed.map((name) => [homeKey(name), name])),
+    sources,
     bought: Object.fromEntries(bought.map((b) => [b.id, b])),
-    checks: Object.fromEntries(checks.map((c) => [checkKey(c), c])),
-    atHome: Object.fromEntries(atHome.map((name) => [homeKey(name), name])),
     extras: Object.fromEntries(
       extras.map(({ checked: _checked, ...extra }, order) => [extra.id, { ...extra, order }]),
     ),
@@ -63,3 +57,14 @@ export function toShoppingDoc(
     ),
   }
 }
+
+/** 印を変える所だけ。T は、項目を消す目印の型 */
+export type SourcesPatch<T> = Record<
+  string,
+  | T
+  | {
+      until: string
+      items?: Record<string, { [K in keyof ItemMark]?: ItemMark[K] | T }>
+      home?: SourceMarks['home']
+    }
+>

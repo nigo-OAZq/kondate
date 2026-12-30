@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
-import { buildLines, formatLine } from '../domain/shopping'
+import { EMPTY_SHOPPING } from '../domain/shopping'
 import type { AllData } from '../domain/types'
-import { addDays, materialsOfWeek } from '../domain/week'
+import { addDays } from '../domain/week'
 import type { Repository } from './repository'
+import { readList } from './testList'
 import { createCloud, WIFE, type Cloud } from './testCloud'
 
 let today: string
@@ -27,27 +28,18 @@ async function fill() {
   const [curry, nikujaga] = dishes
   await repo.addMeal('2026-12-20', '2026-12-20', curry!.id)
   const id = await repo.addMeal(START, START, nikujaga!.id)
-  await repo.addExtra(START, { name: '洗剤', amount: '', section: 'household' })
-  await repo.setAtHome(id, 'しょうゆ', true)
-  for (const [name, unit, amount] of [['玉ねぎ', '個', 1], ['塩', null, null]] as const) {
-    await repo.setChecked(
-      id,
-      {
-        key: '',
-        name,
-        section: 'produce',
-        measure: unit === null ? null : { unit, amount: amount! },
-      },
-      true,
-    )
-  }
+  await repo.addExtra({ name: '洗剤', amount: '', section: 'household' })
+  const row = async (name: string) =>
+    (await readList(repo, today)).listed.find((r) => r.name === name)!
+  await repo.setAtHome('しょうゆ', (await row('しょうゆ')).parts, true)
+  for (const name of ['玉ねぎ', 'じゃがいも']) await repo.setChecked((await row(name)).parts, true)
+  await repo.removeChecked({ parts: (await row('玉ねぎ')).parts, stapleIds: [], extraIds: [] })
   await repo.moveSection('fish', -1)
   await repo.rememberWeek(id)
   const [spinach, wakame] = (await repo.load()).staples
   await repo.setStapleState(spinach!.id, 'low')
-  await repo.setStapleBought(START, spinach!.id, true)
+  await repo.setStapleBought(spinach!.id, true)
   await repo.setStapleState(wakame!.id, 'out')
-  await repo.setAtHome(id, '玉ねぎ', false)
   today = START
   await repo.deleteDish(curry!.id)
 }
@@ -68,7 +60,7 @@ describe('書き出しと読み込み', () => {
     await otherCloud.close()
   })
   it('読み込む前にあったデータは残らない', async () => {
-    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [], staples: [] }
+    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [], staples: [], shopping: EMPTY_SHOPPING }
     await fill()
     await repo.replaceAll(parseBackup(toBackupText(empty)).data)
     expect(await repo.exportAll()).toEqual(empty)
@@ -126,33 +118,34 @@ describe('2人で共有する前に書き出したファイル', () => {
     },
   }
 
-  it('印や手で足した物の並び順も含めて読み込め、相手にも同じ物が見える', async () => {
+  it('買い物リストは空になり、相手にも同じ物が見える', async () => {
     const wife = await cloud.open(() => today, WIFE)
     await fill()
     const { staples } = await repo.exportAll()
     await repo.replaceAll(parseBackup(JSON.stringify(old)).data)
     // 常備品に対応する前のファイルなので、今の常備品は残る
     // 献立の人数は取り除かれ、今の週と先の週は登録した分量のままになる
-    const weeks = old.data.weeks.map((week) => ({
+    const weeks = old.data.weeks.map(({ shopping: _shopping, ...week }) => ({
       ...week,
       meals: week.meals.map(({ servings: _servings, ...meal }) => meal),
     }))
     await expect
       .poll(() => repo.exportAll())
-      .toEqual({ ...old.data, weeks, staples })
+      .toEqual({ ...old.data, weeks, staples, shopping: EMPTY_SHOPPING })
     await expect
       .poll(async () => {
-        const { dishes, ingredients, weeks } = await wife.exportAll()
-        return { dishes, ingredients, weeks }
+        const { dishes, ingredients, weeks, shopping } = await wife.exportAll()
+        return { dishes, ingredients, weeks, shopping }
       })
       .toEqual({
         dishes: old.data.dishes,
         ingredients: old.data.ingredients,
         weeks,
+        shopping: EMPTY_SHOPPING,
       })
     wife.close()
   })
-  it('人数を変えてあっても、終わった週の量は変わらず、今の週は登録した分量に戻る', async () => {
+  it('人数を変えてあっても、終わった週はそのまま、今の週は登録した分量に戻る', async () => {
     const wife = await cloud.open(() => today, WIFE)
     const file = structuredClone(old)
     const [week] = file.data.weeks
@@ -166,24 +159,13 @@ describe('2人で共有する前に書き出したファイル', () => {
       batches: [],
       batchMeals: [],
     })
-    const amounts = async (r: Repository) => {
-      const data = await r.load()
-      return data.weeks.map((w) => {
-        const { dishes, ingredients } = materialsOfWeek(w, data, today)
-        return buildLines(w, dishes, ingredients).map(formatLine)
-      })
-    }
-    // 前の週は 3本 × 6/4。今の週は、日付の分と作り置きの分で 3本 + 3本
-    const expected = [['4.5本'], ['6本']]
     await repo.replaceAll(parseBackup(JSON.stringify(file)).data)
-    expect(await amounts(repo)).toEqual(expected)
+    // 今の週の、日付の分と作り置きの分で 3本 + 3本
+    expect((await readList(repo, today)).list).toEqual(['なす 6本'])
     await expect
       .poll(async () => (await wife.exportAll()).weeks.map((w) => w.meals[0]!.servings))
       .toEqual([6, undefined])
-    await expect.poll(() => amounts(wife)).toEqual(expected)
-    // 当時の内容を書き残してあるので、後で料理を変えても、前の週は変わらない
-    await wife.saveDish({ id: 'd', name: '焼きなす', items: [] })
-    expect(await amounts(wife)).toEqual([['4.5本'], []])
+    expect((await readList(wife, today)).list).toEqual(['なす 6本'])
     wife.close()
   })
   it('5年分を超える週があっても、読み込みと置き換えができる', async () => {
@@ -213,9 +195,11 @@ describe('おかしなファイルは断る', () => {
     expect(() => parseBackup(text)).toThrow('このアプリで書き出したファイルではありません')
   })
   it('新しい版のファイルは、その旨を伝える', () => {
-    expect(() => parseBackup('{"app":"kondate","format":5}')).toThrow('新しい版')
+    expect(() => parseBackup('{"app":"kondate","format":6}')).toThrow('新しい版')
   })
 
+  const firstSource = (d: any) => Object.values<any>(d.shopping.sources)[0]
+  const firstMark = (d: any) => Object.values<any>(firstSource(d).items)[0]
   const damages: [string, (data: any) => void][] = [
     ['料理の一覧がない', (d) => delete d.dishes],
     ['料理のIDが重複', (d) => d.dishes.push(d.dishes[0])],
@@ -227,12 +211,14 @@ describe('おかしなファイルは断る', () => {
     ['ありえない日付', (d) => (d.weeks[0].startDate = '2026-02-31')],
     ['献立の料理がない', (d) => (d.weeks[1].meals[0].dishId = 'x')],
     ['当時の記録が欠けている', (d) => delete d.weeks[0].snapshot.ingredients],
-    ['チェックの量がおかしい', (d) => (d.weeks[1].shopping.checks.find((c: any) => c.unit).amount = null)],
-    ['手で足した物の名前がない', (d) => (d.weeks[1].shopping.extras[0].name = '')],
+    ['買い物リストがない', (d) => delete d.shopping],
+    ['チェックの量がおかしい', (d) => (firstMark(d).checked = 'x')],
+    ['家にある印がおかしい', (d) => (firstSource(d).home = { hしょうゆ: true })],
+    ['手で足した物の名前がない', (d) => (d.shopping.extras[0].name = '')],
     ['常備品がない', (d) => delete d.staples],
     ['常備品の状態がおかしい', (d) => (d.staples[0].state = 'x')],
     ['常備品のIDが重複', (d) => d.staples.push(d.staples[0])],
-    ['買った常備品の戻す状態がおかしい', (d) => (d.weeks[1].shopping.bought[0].from = 'have')],
+    ['買った常備品の戻す状態がおかしい', (d) => (d.shopping.bought[0].from = 'have')],
     ['知らない設定', (d) => (d.settings[0].id = 'x')],
   ]
   it.each(damages)('%s', async (_name, damage) => {

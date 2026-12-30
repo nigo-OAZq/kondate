@@ -1,15 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildLines,
-  checkState,
+  EMPTY_SHOPPING,
+  activePeriod,
+  buildRows,
   completeSectionOrder,
   formatLine,
+  homeKey,
+  itemKey,
   moveInOrder,
-  type ShoppingLine,
+  partsToSetAside,
+  periodProblem,
+  sourcesOf,
+  type Period,
 } from './shopping'
-import { SECTIONS, type Check, type Dish, type Ingredient, type Quantity, type Week } from './types'
+import {
+  SECTIONS,
+  type Dish,
+  type Ingredient,
+  type ItemMark,
+  type Quantity,
+  type Shopping,
+  type SourceMarks,
+  type Staple,
+  type StapleState,
+  type Week,
+} from './types'
 
 const START = '2026-12-27'
+const NEXT = '2027-01-03'
 const num = (value: number, unit: string): Quantity => ({ kind: 'number', value, unit })
 const text = (t: string): Quantity => ({ kind: 'text', text: t })
 
@@ -19,102 +37,236 @@ const ingredients: Ingredient[] = [
   { id: 'soy', name: 'しょうゆ', section: 'pantry', updatedAt: '' },
 ]
 
-const dish = (id: string, servings: number | undefined, items: [string, Quantity][]): Dish => ({
+const dish = (id: string, items: [string, Quantity][]): Dish => ({
   id,
   name: id,
-  servings,
+  servings: 2,
   items: items.map(([ingredientId, quantity], i) => ({ id: `${id}${i}`, ingredientId, quantity })),
   createdAt: '',
   updatedAt: '',
 })
 
-const week = (meals: [dishId: string, servings?: number, date?: string][]): Week => ({
-  id: 'w',
-  startDate: START,
-  meals: meals.map(([dishId, servings, date = START], i) => ({
-    id: String(i),
-    dishId,
-    servings,
-    date,
-  })),
+/** 献立のIDは、開始日と何番目か（例: 2026-12-27/0） */
+const week = (startDate: string, meals: [dishId: string, date?: string][], batches: string[] = []): Week => ({
+  id: startDate,
+  startDate,
+  meals: meals.map(([dishId, date = startDate], i) => ({ id: `${startDate}/${i}`, dishId, date })),
+  batches: batches.map((dishId) => ({ id: `${startDate}/${dishId}`, dishId, eaten: false, updatedAt: '' })),
   createdAt: '',
   updatedAt: '',
 })
+const staple = (name: string, state: StapleState, id = name): Staple => ({
+  id,
+  name,
+  amount: '1袋',
+  section: 'pantry',
+  state,
+  updatedAt: '',
+})
 
-const list = (w: Week, dishes: Dish[]) =>
-  buildLines(w, dishes, ingredients).map((l) => `${l.name} ${formatLine(l)}`)
+const one = dish('one', [['onion', num(1, '個')]])
+const two = dish('two', [['onion', num(2, '個')]])
+const FIRST = `${START}/0`
+const SECOND = `${START}/1`
+
+interface Options {
+  dishes?: Dish[]
+  today?: string
+  period?: Period
+  sources?: Shopping['sources']
+  staples?: Staple[]
+}
+const build = (weeks: Week[], { dishes = [one, two], today = START, period, sources = {}, staples = [] }: Options = {}) =>
+  buildRows(sourcesOf(weeks, today, period), { dishes, ingredients }, { ...EMPTY_SHOPPING, sources }, staples)
+const show = (rows: ReturnType<typeof build>['listed']) =>
+  rows.map((r) => `${r.name} ${formatLine(r)}${r.checked ? '✓' : ''}`)
+const list = (weeks: Week[], options?: Options) => show(build(weeks, options).listed)
+
+const mark = (items: Record<string, ItemMark>, home: SourceMarks['home'] = {}): SourceMarks => ({
+  until: '',
+  items,
+  home,
+})
+const onion = (m: ItemMark) => mark({ [itemKey('玉ねぎ', '個')]: m })
 
 describe('合算', () => {
-  const one = dish('one', undefined, [['onion', num(1, '個')]])
-  const two = dish('two', undefined, [['onion', num(2, '個')]])
-
-  it('玉ねぎ1個と2個は、3個の1行になる', () => {
-    expect(list(week([['one'], ['two', undefined, '2026-12-30']]), [one, two])).toEqual(['玉ねぎ 3個'])
+  it('玉ねぎ1個と2個は、週をまたいでも3個の1行になる', () => {
+    expect(list([week(START, [['one'], ['two', '2026-12-30']])])).toEqual(['玉ねぎ 3個'])
+    expect(list([week(START, [['one']]), week(NEXT, [['two']])])).toEqual(['玉ねぎ 3個'])
   })
   it('同じ料理を別の日に選ぶと、その分だけ足す', () => {
-    expect(list(week([['one'], ['one', undefined, '2026-12-28']]), [one])).toEqual(['玉ねぎ 2個'])
-  })
-  it('人数の設定があったころに終わった週は、当時の人数で計算し、切り上げない', () => {
-    expect(list(week([['egg', 3]]), [dish('egg', 2, [['egg', num(1, '個')]])])).toEqual([
-      '卵 1.5個',
-    ])
+    expect(list([week(START, [['one'], ['one', '2026-12-28']])])).toEqual(['玉ねぎ 2個'])
   })
   it('単位が違えば別の行、数量なしは「適量」の1行にまとめる', () => {
-    const a = dish('a', 2, [
+    const a = dish('a', [
       ['onion', num(2, '個')],
       ['onion', num(100, 'g')],
       ['soy', num(2, '大さじ')],
       ['soy', text('少々')],
     ])
-    const b = dish('b', 2, [['soy', text('適量')]])
-    expect(list(week([['a', 2], ['b', 4]]), [a, b]).sort()).toEqual(
+    const b = dish('b', [['soy', text('適量')]])
+    expect(list([week(START, [['a'], ['b']])], { dishes: [a, b] }).sort()).toEqual(
       ['しょうゆ 大さじ2', 'しょうゆ 適量', '玉ねぎ 100g', '玉ねぎ 2個'].sort(),
     )
   })
-  it('7日間から外れた日の料理は入らない', () => {
-    const w = week([['one', 2, '2026-12-26'], ['two', 2, '2027-01-02'], ['one', 2, '2027-01-03']])
-    expect(list(w, [one, two])).toEqual(['玉ねぎ 2個'])
-  })
   it('割り切れない数は、元の値で足してから小数第2位に丸める', () => {
-    const third = dish('third', 3, [['onion', num(1, '個')]])
-    expect(list(week([['third', 2]]), [third])).toEqual(['玉ねぎ 0.67個'])
-    expect(
-      list(week([['third', 1], ['third', 1, '2026-12-28'], ['third', 1, '2026-12-29']]), [third]),
-    ).toEqual(['玉ねぎ 1個'])
+    const third = dish('third', [['onion', num(1 / 3, '個')]])
+    const meals = [START, '2026-12-28', '2026-12-29'].map((date): [string, string] => ['third', date])
+    expect(list([week(START, meals.slice(0, 2))], { dishes: [third] })).toEqual(['玉ねぎ 0.67個'])
+    expect(list([week(START, meals)], { dishes: [third] })).toEqual(['玉ねぎ 1個'])
   })
   it('四捨五入の境目でも誤差で切り捨てない', () => {
     expect(formatLine({ measure: { unit: 'g', amount: 1.005 } })).toBe('1.01g')
   })
 })
 
-describe('チェックが外れる条件', () => {
-  const line = (amount: number | null): ShoppingLine => ({
-    key: 'k',
-    name: '玉ねぎ',
-    section: 'produce',
-    measure: amount === null ? null : { unit: '個', amount },
+describe('載せる献立', () => {
+  it('7日間から外れた日と、過ぎた日の料理は入らない。今日の分は入る', () => {
+    const w = week(START, [['one', '2026-12-26'], ['one', '2027-01-02'], ['one', NEXT]])
+    expect(list([w])).toEqual(['玉ねぎ 1個'])
+    const days = week(START, [['one'], ['two', '2026-12-28']])
+    expect(list([days], { today: '2026-12-28' })).toEqual(['玉ねぎ 2個'])
+    expect(list([days], { today: '2026-12-29' })).toEqual([])
   })
-  const checks: Check[] = [{ name: '玉ねぎ', unit: '個', amount: 3 }]
+  it('作り置きは、その週が終わるまで入る', () => {
+    const w = week(START, [], ['two'])
+    expect(list([w], { today: '2027-01-02' })).toEqual(['玉ねぎ 2個'])
+    expect(list([w], { today: NEXT })).toEqual([])
+  })
+  it('期間で絞ると、その間の献立と、少しでも重なる週の作り置きだけが入る', () => {
+    const weeks = [
+      week(START, [['one'], ['one', '2026-12-30'], ['one', '2027-01-02']]),
+      week(NEXT, [['one']], ['two']),
+    ]
+    expect(list(weeks)).toEqual(['玉ねぎ 6個'])
+    expect(list(weeks, { period: { to: '2026-12-30' } })).toEqual(['玉ねぎ 2個'])
+    expect(list(weeks, { period: { from: '2026-12-30', to: '2027-01-02' } })).toEqual(['玉ねぎ 2個'])
+    expect(list(weeks, { period: { from: '2026-12-28' } })).toEqual(['玉ねぎ 5個'])
+    expect(list(weeks, { period: { from: '2027-01-09' } })).toEqual(['玉ねぎ 2個'])
+    expect(list(weeks, { period: { from: '2027-01-02', to: NEXT } })).toEqual(['玉ねぎ 4個'])
+  })
+  it('始まりの日が過ぎていても、過ぎた献立は入らない', () => {
+    const w = week(START, [['one'], ['two', '2026-12-28']])
+    expect(list([w], { today: '2026-12-28', period: { from: START, to: '2026-12-28' } })).toEqual([
+      '玉ねぎ 2個',
+    ])
+  })
+  it('終わりの日が過ぎた期間は、全部に戻る', () => {
+    const period = { from: '2026-12-28', to: '2026-12-30' }
+    expect(activePeriod(period, START)).toEqual(period)
+    expect(activePeriod(period, '2026-12-30')).toEqual({ from: undefined, to: '2026-12-30' })
+    expect(activePeriod(period, '2026-12-31')).toBeUndefined()
+    expect(activePeriod({ from: '2026-12-28' }, '2026-12-28')).toBeUndefined()
+    expect(activePeriod(undefined, START)).toBeUndefined()
+  })
+  it('おかしな期間は断る', () => {
+    expect(periodProblem({}, START)).not.toBeNull()
+    expect(periodProblem({ to: '2026-12-26' }, START)).not.toBeNull()
+    expect(periodProblem({ from: '2026-12-30', to: '2026-12-29' }, START)).not.toBeNull()
+    expect(periodProblem({ from: '2026-12-30', to: '2026-12-30' }, START)).toBeNull()
+    expect(periodProblem({ to: START }, START)).toBeNull()
+  })
+})
 
-  it('増えたら外れ、前の量が分かる', () => {
-    expect(checkState(line(4), checks)).toEqual({ checked: false, increasedFrom: '3個' })
+describe('チェックと、買って消した分', () => {
+  const both = [week(START, [['one'], ['two', '2026-12-28']])]
+
+  it('チェックした後に足した献立の分は、別の行に出る', () => {
+    const { listed } = build(both, { sources: { [FIRST]: onion({ checked: 1 }) } })
+    expect(show(listed)).toEqual(['玉ねぎ 1個✓', '玉ねぎ 2個'])
+    expect(listed.map((r) => r.added)).toEqual([false, true])
+    expect(new Set(listed.map((r) => r.key)).size).toBe(2)
   })
-  it('同じか、減っただけなら残る', () => {
-    expect(checkState(line(3), checks).checked).toBe(true)
-    expect(checkState(line(2), checks).checked).toBe(true)
+  it('チェックした後に料理の分量が増えたら、増えた分だけが別の行に出る。減れば減る', () => {
+    const weeks = [week(START, [['two']])]
+    expect(list(weeks, { sources: { [FIRST]: onion({ checked: 0.5 }) } })).toEqual([
+      '玉ねぎ 0.5個✓',
+      '玉ねぎ 1.5個',
+    ])
+    expect(list(weeks, { sources: { [FIRST]: onion({ checked: 5 }) } })).toEqual(['玉ねぎ 2個✓'])
   })
-  it('計算の誤差では外れない', () => {
-    const third = 1 / 3
-    expect(
-      checkState(line(0.1 + 0.2), [{ name: '玉ねぎ', unit: '個', amount: 0.3 }]).checked,
-    ).toBe(true)
-    expect(
-      checkState(line(1), [{ name: '玉ねぎ', unit: '個', amount: third + third + third }]).checked,
-    ).toBe(true)
+  it('買って消した献立の分は、分量が増えても出ない。ほかの献立の分は出る', () => {
+    const sources = { [FIRST]: onion({ checked: 0.5, bought: 0.5, done: { at: '3', seen: '' } }) }
+    expect(list(both, { sources })).toEqual(['玉ねぎ 2個'])
   })
-  it('「適量」は残り、単位違いの行とは混ざらない', () => {
-    expect(checkState(line(null), checks).checked).toBe(false)
-    expect(checkState(line(null), [{ name: '玉ねぎ', unit: null, amount: null }]).checked).toBe(true)
+  it('先に増えていたことを知らずに消したときは、増えた残りを出す。消した後に増えた分は出さない', () => {
+    const weeks = [week(START, [['two']])]
+    const sources = { [FIRST]: onion({ checked: 0.5, bought: 0.5, done: { at: '3', seen: '1' } }) }
+    const edited = (updatedAt: string) => ({ dishes: [{ ...two, updatedAt }], sources })
+    expect(list(weeks, edited('1'))).toEqual([])
+    expect(list(weeks, edited('2'))).toEqual(['玉ねぎ 1.5個'])
+    expect(list(weeks, edited('4'))).toEqual([])
+  })
+  it('増えた分を残して消したら、残りだけが出て、チェックできる', () => {
+    const weeks = [week(START, [['two']])]
+    expect(list(weeks, { sources: { [FIRST]: onion({ checked: 0.5, bought: 0.5 }) } })).toEqual([
+      '玉ねぎ 1.5個',
+    ])
+    expect(list(weeks, { sources: { [FIRST]: onion({ checked: 2, bought: 0.5 }) } })).toEqual([
+      '玉ねぎ 1.5個✓',
+    ])
+  })
+  it('計算の誤差では、残りの行が出ない', () => {
+    const d = dish('d', [['onion', num(0.1, '個')], ['onion', num(0.2, '個')]])
+    const options = { dishes: [d], sources: { [FIRST]: onion({ checked: 0.3 }) } }
+    expect(list([week(START, [['d']])], options)).toEqual(['玉ねぎ 0.3個✓'])
+  })
+  it('「適量」の行は、数のある行と混ざらない', () => {
+    const d = dish('d', [['onion', num(1, '個')], ['onion', text('少々')]])
+    const sources = { [FIRST]: mark({ [itemKey('玉ねぎ', null)]: { checked: 1 } }) }
+    expect(list([week(START, [['d']])], { dishes: [d], sources })).toEqual([
+      '玉ねぎ 1個',
+      '玉ねぎ 適量✓',
+    ])
+  })
+})
+
+describe('家にある物', () => {
+  const weeks = [week(START, [['one'], ['two', '2026-12-28']])]
+  const split = (options: Options) => {
+    const { listed, home } = build(weeks, options)
+    return { listed: show(listed), home: show(home) }
+  }
+  const home = (value: 'home' | 'buy') => mark({}, { [homeKey('玉ねぎ')]: value })
+
+  it('印を付けた献立の分だけが移り、後から足した献立の分はリストに出る', () => {
+    expect(split({ sources: { [FIRST]: home('home') } })).toEqual({
+      listed: ['玉ねぎ 2個'],
+      home: ['玉ねぎ 1個'],
+    })
+  })
+  it('同じ名前の常備品が「ある」なら自動で移り、足りなければリストに出る', () => {
+    expect(split({ staples: [staple('玉ねぎ', 'have')] })).toEqual({ listed: [], home: ['玉ねぎ 3個'] })
+    for (const state of ['low', 'out'] as const) {
+      expect(split({ staples: [staple('玉ねぎ', state)] }).listed).toEqual(['玉ねぎ 3個'])
+    }
+  })
+  it('同じ名前の常備品が2つあれば、片方でも足りないときは買う', () => {
+    const staples = [staple('玉ねぎ', 'out', 'a'), staple('玉ねぎ', 'have', 'b')]
+    expect(split({ staples }).listed).toEqual(['玉ねぎ 3個'])
+  })
+  it('「戻す」にした献立の分は、常備品が「ある」でもリストに出る', () => {
+    expect(split({ staples: [staple('玉ねぎ', 'have')], sources: { [FIRST]: home('buy') } })).toEqual({
+      listed: ['玉ねぎ 1個'],
+      home: ['玉ねぎ 2個'],
+    })
+  })
+  it('チェックした分は、常備品が「ある」になっても動かない', () => {
+    const sources = { [FIRST]: onion({ checked: 1 }) }
+    expect(split({ staples: [staple('玉ねぎ', 'have')], sources })).toEqual({
+      listed: ['玉ねぎ 1個✓'],
+      home: ['玉ねぎ 2個'],
+    })
+  })
+  it('押すと、単位違いの行もまとめて移す。ほかの行でチェックした分は動かさない', () => {
+    const d = dish('d', [['onion', num(1, '個')], ['onion', num(50, 'g')]])
+    const sources = { [FIRST]: onion({ checked: 1 }) }
+    const { listed } = build([week(START, [['d'], ['d', '2026-12-28']])], { dishes: [d], sources })
+    expect(show(listed)).toEqual(['玉ねぎ 100g', '玉ねぎ 1個✓', '玉ねぎ 1個'])
+    const amounts = (row: (typeof listed)[number]) =>
+      partsToSetAside(row, listed).map((p) => `${p.sourceId} ${p.amount}`)
+    expect(amounts(listed[2]!)).toEqual([`${FIRST} 50`, `${SECOND} 50`, `${SECOND} 1`])
+    expect(amounts(listed[1]!)).toEqual([`${FIRST} 50`, `${SECOND} 50`, `${FIRST} 1`, `${SECOND} 1`])
   })
 })
 

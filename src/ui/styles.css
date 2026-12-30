@@ -578,6 +578,13 @@ dialog p {
   font-size: 20px;
 }
 
+.stepper .move {
+  width: auto;
+  padding-inline: 8px;
+  color: var(--accent);
+  font-size: 14px;
+}
+
 .meal .remove {
   margin-right: -14px;
 }
@@ -663,6 +670,78 @@ dialog p {
 
 .setting .hint:last-child {
   margin-bottom: 0;
+}
+
+/* 期間の説明と、絞り込みのボタン */
+.shop-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.shop-tools h2 {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shop-tools button,
+.shop-count button {
+  padding-inline: 14px;
+  font-size: 14px;
+}
+
+.shop-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+
+/* 消した直後の知らせ。下まで見ていても分かるように、タブのすぐ上に出す */
+.undo {
+  position: fixed;
+  z-index: 1;
+  right: 16px;
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  left: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 608px;
+  margin: 0 auto;
+  padding: 8px 8px 8px 18px;
+  border-radius: 999px;
+  background: var(--text);
+  color: #fff;
+  font-size: 14px;
+}
+
+.undo button {
+  flex: none;
+  color: var(--text);
+}
+
+/* 知らせに隠れて、一番下の行が押せなくならないようにする */
+main:has(.undo) {
+  padding-bottom: 96px;
+}
+
+.move-days {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.move-days button {
+  width: 100%;
 }
 
 /* 残りの件数 */

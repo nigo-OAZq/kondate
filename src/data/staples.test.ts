@@ -1,21 +1,18 @@
 import { disableNetwork, doc, enableNetwork, setDoc } from 'firebase/firestore'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { stapleRows } from '../domain/staples'
-import { shoppingOf } from '../domain/shopping'
 import { openRepository, type Repository } from './repository'
+import { readList } from './testList'
 import { createCloud, HUSBAND, memoryLastWeek, WIFE, type Cloud } from './testCloud'
 
-const START = '2026-12-27'
-const NEXT = '2027-01-03'
 let cloud: Cloud
 let husband: Repository
 let wife: Repository
 let db: ReturnType<Cloud['connect']>
-let today = '2026-12-23'
-const getToday = () => today
+const TODAY = '2026-12-23'
+const getToday = () => TODAY
 
 beforeEach(async () => {
-  today = '2026-12-23'
   cloud = await createCloud()
   db = cloud.connect(HUSBAND)
   ;[husband, wife] = await Promise.all([
@@ -32,11 +29,10 @@ afterEach(async () => {
 const find = async (repo: Repository, name: string) =>
   (await repo.load()).staples.find((s) => s.name === name)
 const names = async (repo: Repository) => (await repo.load()).staples.map((s) => s.name)
-/** その週の買い物リストに出る常備品。買った物には✓を付ける */
-async function rows(repo: Repository, startDate: string) {
-  const { weeks, staples } = await repo.load()
-  const { bought } = shoppingOf(weeks.find((w) => w.startDate === startDate))
-  return stapleRows(staples, bought, false).map((r) => `${r.name}${r.checked ? '✓' : ''}`)
+/** 買い物リストに出る常備品。買った物には✓を付ける */
+async function rows(repo: Repository) {
+  const { shopping, staples } = await repo.load()
+  return stapleRows(staples, shopping.bought).map((r) => `${r.name}${r.checked ? '✓' : ''}`)
 }
 
 describe('常備品の登録', () => {
@@ -128,62 +124,61 @@ describe('圏外や同時の編集', () => {
 })
 
 describe('買い物リストとのつながり', () => {
-  it('買うまでどの週にも出て、買うと「ある」に戻り、その週にだけ線を引いて残る', async () => {
+  it('買うまで出て、買うと「ある」に戻り、線を引いて残る。削除すると消え、元に戻せる', async () => {
     const { id } = (await find(husband, 'コンソメ'))!
     await husband.setStapleState(id, 'low')
-    for (const week of [START, NEXT]) expect(await rows(husband, week)).toEqual(['コンソメ'])
-    await expect.poll(() => rows(wife, START)).toEqual(['コンソメ'])
-    const weekId = await wife.setStapleBought(START, id, true)
-    expect((await wife.load()).weeks.map((w) => w.id)).toEqual([weekId])
-    await expect.poll(() => rows(husband, START)).toEqual(['コンソメ✓'])
-    expect(await rows(husband, NEXT)).toEqual([])
+    expect(await rows(husband)).toEqual(['コンソメ'])
+    await expect.poll(() => rows(wife)).toEqual(['コンソメ'])
+    await wife.setStapleBought(id, true)
+    await expect.poll(() => rows(husband)).toEqual(['コンソメ✓'])
     expect((await find(husband, 'コンソメ'))!.state).toBe('have')
+    const undo = await husband.removeChecked({ parts: [], stapleIds: [id], extraIds: [] })
+    expect(await rows(husband)).toEqual([])
+    expect((await find(husband, 'コンソメ'))!.state).toBe('have')
+    await undo()
     // 外すと、チェックする前の「少ない」に戻る
-    await husband.setStapleBought(START, id, false)
+    await husband.setStapleBought(id, false)
     expect((await find(husband, 'コンソメ'))!.state).toBe('low')
-    expect(await rows(husband, START)).toEqual(['コンソメ'])
+    expect(await rows(husband)).toEqual(['コンソメ'])
   })
   it('買った後に登録を消した物は、チェックを外しても復活しない', async () => {
     const { id } = (await find(husband, 'コンソメ'))!
     await husband.setStapleState(id, 'out')
-    await husband.setStapleBought(START, id, true)
+    await husband.setStapleBought(id, true)
     await husband.removeStaple(id)
-    expect(await rows(husband, START)).toEqual(['コンソメ✓'])
-    await husband.setStapleBought(START, id, false)
-    expect(await rows(husband, START)).toEqual([])
+    expect(await rows(husband)).toEqual(['コンソメ✓'])
+    await husband.setStapleBought(id, false)
+    expect(await rows(husband)).toEqual([])
     expect(await find(husband, 'コンソメ')).toBeUndefined()
   })
-  it('終わった週では変えられない', async () => {
-    const { id } = (await find(husband, 'コンソメ'))!
-    await husband.setStapleState(id, 'out')
-    await husband.setStapleBought(START, id, true)
-    today = NEXT
-    await expect(husband.setStapleBought(START, id, false)).rejects.toThrow('終わった週')
-    expect((await find(husband, 'コンソメ'))!.state).toBe('have')
-  })
-  it('「戻す」と「家にある」は、後から押したほうが効く', async () => {
-    const weekId = await husband.addExtra(START, { name: '洗剤', amount: '', section: 'other' })
-    const shopping = async () => shoppingOf((await husband.load()).weeks[0])
-    await husband.setAtHome(weekId, '卵', false)
-    expect(await shopping()).toMatchObject({ atHome: [], needed: ['卵'] })
-    await husband.setAtHome(weekId, '卵', true)
-    expect((await shopping()).atHome).toEqual(['卵'])
-    expect((await shopping()).needed).toBeUndefined()
+  it('「ある」常備品と同じ材料は自動で「家にある」に入り、「戻す」と「家にある」は後から押したほうが効く', async () => {
+    await husband.saveDish({
+      name: 'ゆで卵',
+      items: [{ name: '卵', section: 'dairy', quantity: { kind: 'number', value: 2, unit: '個' } }],
+    })
+    const dish = (await husband.load()).dishes.find((d) => d.name === 'ゆで卵')!
+    await husband.addMeal(TODAY, TODAY, dish.id)
+    const read = () => readList(husband, TODAY)
+    const { list, homeList, home } = await read()
+    expect([list, homeList]).toEqual([[], ['卵 2個']])
+    await husband.setAtHome('卵', home[0]!.parts, false)
+    expect((await read()).list).toEqual(['卵 2個'])
+    await husband.setAtHome('卵', (await read()).listed[0]!.parts, true)
+    expect((await read()).homeList).toEqual(['卵 2個'])
   })
   it('圏外で変えた物が、電波が戻ると相手に届く', async () => {
     const [consomme, egg] = [(await find(husband, 'コンソメ'))!, (await find(husband, '卵'))!]
-    await husband.addExtra(START, { name: '洗剤', amount: '', section: 'other' })
     await husband.setStapleState(consomme.id, 'out')
-    await expect.poll(() => rows(wife, START)).toEqual(['コンソメ'])
+    await expect.poll(() => rows(wife)).toEqual(['コンソメ'])
     await disableNetwork(db)
-    await husband.setStapleBought(START, consomme.id, true)
+    await husband.setStapleBought(consomme.id, true)
     await husband.saveStaple({ name: 'ツナ缶', amount: '', section: 'pantry' })
     await husband.removeStaple(egg.id)
-    expect(await rows(husband, START)).toEqual(['コンソメ✓'])
+    expect(await rows(husband)).toEqual(['コンソメ✓'])
     expect(husband.status().unsent).toBe(true)
-    expect(await rows(wife, START)).toEqual(['コンソメ'])
+    expect(await rows(wife)).toEqual(['コンソメ'])
     await enableNetwork(db)
-    await expect.poll(() => rows(wife, START)).toEqual(['コンソメ✓'])
+    await expect.poll(() => rows(wife)).toEqual(['コンソメ✓'])
     // 圏外の間の変更は、1つずつ順番に届く
     await expect
       .poll(() => names(wife))

@@ -3,8 +3,11 @@ import { SECTIONS, type AllData } from './types'
 import { isValidDate } from './week'
 
 const APP = 'kondate'
-/** 2 で作り置き、3 で常備品を追加し、4 で人数をなくした。前のファイルもそのまま読める */
-const FORMAT = 4
+/**
+ * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにした。
+ * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
+ */
+const FORMAT = 5
 
 export interface Backup {
   app: typeof APP
@@ -84,16 +87,23 @@ const isStaples = (v: unknown) =>
     (s) => isGoods(s) && STAPLE_STATES.some(({ id }) => id === s.state) && isText(s.updatedAt),
   ) && isUnique(v, 'id')
 
+const isMark = (v: unknown) =>
+  isObject(v) &&
+  [v.checked, v.bought].every((n) => n === undefined || isAmount(n)) &&
+  (v.done === undefined || (isObject(v.done) && isText(v.done.at) && isText(v.done.seen)))
+
+const isSourceMarks = (v: unknown) =>
+  isObject(v) &&
+  isText(v.until) &&
+  isObject(v.items) &&
+  Object.values(v.items).every(isMark) &&
+  isObject(v.home) &&
+  Object.values(v.home).every((h) => h === 'home' || h === 'buy')
+
 const isShopping = (v: unknown) =>
   isObject(v) &&
-  isListOf(
-    v.checks,
-    (c) =>
-      isFilled(c.name) &&
-      (c.unit === null ? c.amount === null : isText(c.unit) && isAmount(c.amount)),
-  ) &&
-  Array.isArray(v.atHome) &&
-  v.atHome.every(isFilled) &&
+  isObject(v.sources) &&
+  Object.values(v.sources).every(isSourceMarks) &&
   isListOf(
     v.extras,
     (e) =>
@@ -105,10 +115,8 @@ const isShopping = (v: unknown) =>
       isText(e.updatedAt),
   ) &&
   isUnique(v.extras, 'id') &&
-  (v.needed === undefined || (Array.isArray(v.needed) && v.needed.every(isFilled))) &&
-  (v.bought === undefined ||
-    (isListOf(v.bought, (b) => isGoods(b) && (b.from === 'low' || b.from === 'out')) &&
-      isUnique(v.bought, 'id')))
+  isListOf(v.bought, (b) => isGoods(b) && (b.from === 'low' || b.from === 'out')) &&
+  isUnique(v.bought, 'id')
 
 /** 前の週の作り置きも献立に入るので、週の一覧全体で照らし合わせる */
 function isWeeks(weeks: unknown, dishes: Fields[]): boolean {
@@ -136,7 +144,6 @@ function isWeek(week: Fields, dishes: Fields[], batchIds: Set<unknown>): boolean
     isDay(week.startDate) &&
     isText(week.createdAt) &&
     isText(week.updatedAt) &&
-    (week.shopping === undefined || isShopping(week.shopping)) &&
     isListOf(
       week.meals,
       (m) => isFilled(m.id) && isDay(m.date) && known.has(m.dishId) && isServings(m.servings),
@@ -183,7 +190,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    ![1, 2, 3, FORMAT].includes(file.format as number) ||
+    ![1, 2, 3, 4, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||
@@ -191,9 +198,11 @@ export function parseBackup(text: string): Backup {
     !isWeeks(data.weeks, data.dishes as Fields[]) ||
     !isListOf(data.settings, isSetting) ||
     !isUnique(data.settings, 'id') ||
-    !(data.staples === undefined ? (file.format as number) < 3 : isStaples(data.staples))
+    !(data.staples === undefined ? (file.format as number) < 3 : isStaples(data.staples)) ||
+    !(data.shopping === undefined ? (file.format as number) < 5 : isShopping(data.shopping))
   ) {
     throw new BackupError('ファイルが壊れているため、読み込めません')
   }
-  return file as unknown as Backup
+  const weeks = (data.weeks as Fields[]).map(({ shopping: _shopping, ...week }) => week)
+  return { ...file, data: { ...data, weeks } } as unknown as Backup
 }

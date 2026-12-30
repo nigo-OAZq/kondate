@@ -1,79 +1,197 @@
 import { formatQuantity } from './dishForm'
+import { needsBuying } from './staples'
 import {
   SECTIONS,
-  type Check,
   type Dish,
   type Ingredient,
   type SectionId,
   type Shopping,
+  type Staple,
   type Week,
 } from './types'
-import { batchesOf, weekDates } from './week'
+import { batchesOf, isFinished, weekDates, weekEnd } from './week'
 
-/** 献立から計算した、買い物リストの1行 */
-export interface ShoppingLine {
+/** 材料をそろえる期間。片方だけでもよい */
+export interface Period {
+  from?: string
+  to?: string
+}
+
+/** 材料を買う元になる、献立の1品か作り置き1つ */
+export interface Source {
+  id: string
+  dishId: string
+  /** その週の最後の日 */
+  until: string
+}
+
+/** 1行のうち、1つの献立の分 */
+export interface Part {
+  sourceId: string
+  until: string
+  /** 印を付ける材料。itemKey の値 */
+  key: string
+  /** その献立で要る量の全部。「適量」なら1 */
+  need: number
+  /** この行に出す量 */
+  amount: number
+  checked: boolean
+  /** この量を計算した料理の updatedAt */
+  seen: string
+}
+
+/** 献立から計算した、買い物リストの1行。チェックした後に増えた分は、別の行になる */
+export interface ShoppingRow {
   key: string
   name: string
   section: SectionId
   /** null は、数字のない「適量」の行 */
   measure: { unit: string; amount: number } | null
+  checked: boolean
+  /** 同じ材料をチェックした後に、増えた分か */
+  added: boolean
+  parts: Part[]
 }
 
-export const EMPTY_SHOPPING: Shopping = { checks: [], atHome: [], extras: [] }
+export const EMPTY_SHOPPING: Shopping = { sources: {}, extras: [], bought: [] }
 
-/** 買い物リストをまだ触っていない週は、中身が空 */
-export const shoppingOf = (week: Week | undefined): Shopping => week?.shopping ?? EMPTY_SHOPPING
+// 材料名が「__」で始まると保存先の項目名に使えないので、前に文字を付ける
+export const itemKey = (name: string, unit: string | null) => `c${JSON.stringify([name, unit])}`
+export const homeKey = (name: string) => `h${name}`
+
+/** 今日の時点で効いている期間。終わりの日が過ぎたら undefined（全部）に戻る */
+export function activePeriod(period: Period | undefined, today: string): Period | undefined {
+  if (!period || (period.to && period.to < today)) return undefined
+  const { to } = period
+  const from = period.from && period.from > today ? period.from : undefined
+  return from || to ? { from, to } : undefined
+}
+
+/** 期間にできない理由。問題なければ null */
+export function periodProblem({ from, to }: Period, today: string): string | null {
+  if (!from && !to) return '「いつから」か「いつまで」を選んでください'
+  if (to && to < today) return '「いつまで」は、今日か、今日より後の日にしてください'
+  if (from && to && to < from) return '「いつまで」は、「いつから」と同じ日か、後の日にしてください'
+  return null
+}
 
 /**
- * 献立の材料を、登録した分量のまま合算する。
- * 人数の設定があったころに終わった週だけは、当時の人数で計算する。
- * 足すのは名前と単位が両方同じものだけ。7日間から外れた日の料理は入れない。
- * 作り置きは、作る週にだけ登録した分量のまま入れる。「食べきった」にしても、買う物は変わらない。
+ * 買い物リストに載せる献立。今日より前の献立と、7日間から外れた日の献立は載せない。
+ * 作り置きは日付がないので、終わっていない週の分を、期間がその週と1日でも重なれば載せる。
  */
-export function buildLines(week: Week, dishes: Dish[], ingredients: Ingredient[]): ShoppingLine[] {
-  const dates = new Set(weekDates(week.startDate))
+export function sourcesOf(weeks: Week[], today: string, period?: Period): Source[] {
+  const from = period?.from && period.from > today ? period.from : today
+  const isWithin = (first: string, last: string) =>
+    last >= from && (!period?.to || first <= period.to)
+  return weeks
+    .filter((w) => !isFinished(w, today))
+    .flatMap((week) => {
+      const until = weekEnd(week.startDate)
+      const dates = weekDates(week.startDate)
+      return [
+        ...week.meals.filter((m) => dates.includes(m.date) && isWithin(m.date, m.date)),
+        ...batchesOf(week).filter(() => isWithin(week.startDate, until)),
+      ].map(({ id, dishId }) => ({ id, dishId, until }))
+    })
+}
+
+/** 1/3 を足し合わせたときなどの計算の誤差は、残っていることにしない */
+export const TINY = 1e-6
+
+/**
+ * 献立の材料を、登録した分量のまま合算し、買う物と「家にある物」に分ける。
+ * 足すのは名前と単位が両方同じものだけ。買って消した分は入れない。
+ * 同じ名前の常備品が「ある」なら、自動で「家にある物」に入れる。チェックした分は動かさない。
+ */
+export function buildRows(
+  sources: Source[],
+  { dishes, ingredients }: { dishes: Dish[]; ingredients: Ingredient[] },
+  shopping: Shopping,
+  staples: Staple[],
+): { listed: ShoppingRow[]; home: ShoppingRow[] } {
   const dishById = new Map(dishes.map((d) => [d.id, d]))
   const ingredientById = new Map(ingredients.map((i) => [i.id, i]))
-  const lines = new Map<string, ShoppingLine>()
+  const stocked = new Set(staples.filter((s) => !needsBuying(s)).map((s) => s.name))
+  // 圏外で同じ名前が2つ登録されたときは、どちらかが足りなければ買う
+  for (const s of staples) if (needsBuying(s)) stocked.delete(s.name)
 
-  const cooked: { dishId: string; servings?: number }[] = [
-    ...week.meals.filter((m) => dates.has(m.date)),
-    ...batchesOf(week),
-  ]
-  for (const { dishId, servings } of cooked) {
-    const dish = dishById.get(dishId)
+  const checkedRows = new Map<string, ShoppingRow>()
+  const openRows = new Map<string, ShoppingRow>()
+  const homeRows = new Map<string, ShoppingRow>()
+
+  for (const source of sources) {
+    const marks = shopping.sources[source.id]
+    const needs = new Map<string, { ingredient: Ingredient; unit: string | null; need: number }>()
+    const dish = dishById.get(source.dishId)
     if (!dish) continue
-    const scale = servings && dish.servings ? servings / dish.servings : 1
+    const seen = dish.updatedAt
     for (const { ingredientId, quantity } of dish.items) {
       const ingredient = ingredientById.get(ingredientId)
       if (!ingredient) continue
-      const { name, section } = ingredient
       const unit = quantity.kind === 'number' ? quantity.unit : null
-      const key = JSON.stringify([name, unit])
-      const line = lines.get(key) ?? {
-        key,
-        name,
-        section,
-        measure: unit === null ? null : { unit, amount: 0 },
+      const key = itemKey(ingredient.name, unit)
+      const before = needs.get(key)?.need ?? 0
+      const need = quantity.kind === 'number' ? before + quantity.value : 1
+      needs.set(key, { ingredient, unit, need })
+    }
+    for (const [key, { ingredient, unit, need }] of needs) {
+      const { name, section } = ingredient
+      const mark = marks?.items[key]
+      const done = mark?.done
+      // 先に増えていたことを知らずに消した分は、増えた残りを出す
+      if (done && !(seen !== done.seen && seen < done.at)) continue
+      const bought = mark?.bought ?? 0
+      const checked = Math.max(bought, mark?.checked ?? 0)
+      const put = (rows: Map<string, ShoppingRow>, amount: number, isChecked: boolean) => {
+        if (amount <= TINY) return
+        const row = rows.get(key) ?? {
+          key,
+          name,
+          section,
+          measure: unit === null ? null : { unit, amount: 0 },
+          checked: isChecked,
+          added: false,
+          parts: [],
+        }
+        if (row.measure) row.measure.amount += amount
+        const { id: sourceId, until } = source
+        row.parts.push({ sourceId, until, key, need, amount, checked: isChecked, seen })
+        rows.set(key, row)
       }
-      if (line.measure && quantity.kind === 'number') {
-        line.measure.amount += quantity.value * scale
-      }
-      lines.set(key, line)
+      const choice = marks?.home[homeKey(name)]
+      const atHome = choice === 'home' || (choice !== 'buy' && stocked.has(name))
+      put(checkedRows, Math.min(need, checked) - bought, true)
+      put(atHome ? homeRows : openRows, need - checked, false)
     }
   }
 
-  // 献立を変えても行の位置が大きく動かないように、名前順にする。「適量」は同じ材料の最後
-  return [...lines.values()].sort(
-    (a, b) =>
-      a.name.localeCompare(b.name, 'ja') ||
-      Number(!a.measure) - Number(!b.measure) ||
-      (a.measure?.unit ?? '').localeCompare(b.measure?.unit ?? '', 'ja'),
-  )
+  for (const [key, row] of openRows) {
+    if (checkedRows.has(key)) openRows.set(key, { ...row, key: `${key}+`, added: true })
+  }
+  return {
+    listed: [...checkedRows.values(), ...openRows.values()].sort(byName),
+    home: [...homeRows.values()].sort(byName),
+  }
 }
 
+/** 献立を変えても行の位置が大きく動かないように、名前順にする。「適量」は同じ材料の最後 */
+const byName = (a: ShoppingRow, b: ShoppingRow) =>
+  a.name.localeCompare(b.name, 'ja') ||
+  Number(!a.measure) - Number(!b.measure) ||
+  (a.measure?.unit ?? '').localeCompare(b.measure?.unit ?? '', 'ja') ||
+  Number(a.added) - Number(b.added)
+
+/**
+ * 押した行を「家にある」にするときに、印を付ける分。
+ * 同じ材料なら、単位違いや「適量」の行もまとめる。ほかの行でもう買った（チェックした）分は動かさない。
+ */
+export const partsToSetAside = (pressed: ShoppingRow, listed: ShoppingRow[]): Part[] =>
+  listed
+    .filter((r) => r === pressed || (r.name === pressed.name && !r.checked))
+    .flatMap((r) => r.parts)
+
 /** 表示するときだけ、小数第2位までに四捨五入する */
-export function formatLine({ measure }: Pick<ShoppingLine, 'measure'>): string {
+export function formatLine({ measure }: Pick<ShoppingRow, 'measure'>): string {
   if (!measure) return '適量'
   // 1.005 のような数が、計算の誤差で切り捨てられないようにしてから丸める
   const rounded = Math.round(Number((measure.amount * 100).toPrecision(12))) / 100
@@ -82,28 +200,6 @@ export function formatLine({ measure }: Pick<ShoppingLine, 'measure'>): string {
     value: rounded === 0 ? 0.01 : rounded,
     unit: measure.unit,
   })
-}
-
-export const isSameLine = (check: Check, line: Pick<ShoppingLine, 'name' | 'measure'>) =>
-  check.name === line.name && check.unit === (line.measure?.unit ?? null)
-
-/**
- * チェックの状態。チェックしたときの量と比べ、今の必要量のほうが多ければ外れる。
- * 減っただけなら残る。「適量」は比べられないので残る。
- */
-export function checkState(
-  line: ShoppingLine,
-  checks: Check[],
-): { checked: boolean; increasedFrom?: string } {
-  const check = checks.find((c) => isSameLine(c, line))
-  if (!check) return { checked: false }
-  if (!line.measure || check.amount === null) return { checked: true }
-  // 1/3 を足し合わせたときなどの計算の誤差は、増えたことにしない
-  if (line.measure.amount <= check.amount + 1e-6) return { checked: true }
-  return {
-    checked: false,
-    increasedFrom: formatLine({ measure: { unit: line.measure.unit, amount: check.amount } }),
-  }
 }
 
 /** 保存されている順番を、今ある売り場だけの過不足のない並びにする */

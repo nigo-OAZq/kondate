@@ -34,7 +34,7 @@ export interface DishItem {
 export interface Dish {
   id: string
   name: string
-  /** 人数の設定があったころの名残。画面には出さず、終わった週の当時の量を計算するときだけ使う */
+  /** 人数の設定があったころの名残。前の版のアプリのためだけに残し、使わない */
   servings?: number
   items: DishItem[]
   createdAt: string
@@ -46,7 +46,7 @@ export interface Meal {
   /** YYYY-MM-DD */
   date: string
   dishId: string
-  /** 人数の設定があったころに終わった週にだけ残る。なければ、登録した分量のまま使う */
+  /** 人数の設定があったころに終わった週にだけ残る。もう使わない */
   servings?: number
 }
 
@@ -65,15 +65,6 @@ export interface BatchMeal {
   /** YYYY-MM-DD */
   date: string
   batchId: string
-}
-
-/** 献立から計算した行に付けたチェック */
-export interface Check {
-  name: string
-  /** null は「適量」の行 */
-  unit: string | null
-  /** チェックしたときの必要量。後で増えたかどうかを、これと比べる */
-  amount: number | null
 }
 
 /** 手で足した物 */
@@ -100,7 +91,7 @@ export interface Staple {
   updatedAt: string
 }
 
-/** その週の買い物リストで買った常備品。後の編集や削除で変わらないように、内容も写しておく */
+/** 買い物リストで買って、まだリストから消していない常備品。後の編集や削除で変わらないように、内容も写しておく */
 export interface BoughtStaple {
   /** 常備品のID */
   id: string
@@ -111,14 +102,39 @@ export interface BoughtStaple {
   from: 'low' | 'out'
 }
 
+/** 献立の1品の、材料1つ（名前と単位の組）に付けた印。数は、その献立の必要量のうちどこまでか */
+export interface ItemMark {
+  /** チェックした所まで。「適量」なら1 */
+  checked?: number
+  /** 買ってリストから消した所まで */
+  bought?: number
+  /**
+   * 必要な分を全部買って消した。後で分量を増やしても、もう出さない。
+   * at は消した日時、seen は、そのとき見ていた料理の updatedAt。
+   * 圏外などで、先に増えていたことを知らずに消したときは、これで見分けて残りを出す
+   */
+  done?: { at: string; seen: string }
+}
+
+/**
+ * 献立の1品（または作り置き1つ）に付けた印。
+ * 献立ごとに持つので、後から足した献立の材料だけが、新しくリストに出る。
+ */
+export interface SourceMarks {
+  /** その献立の週の最後の日。過ぎたら、この印は消してよい */
+  until: string
+  /** キーは itemKey */
+  items: Record<string, ItemMark>
+  /** キーは homeKey。home は「家にある」、buy は、常備品が「ある」でも買うことにした材料 */
+  home: Record<string, 'home' | 'buy'>
+}
+
+/** 2人で使う1枚の買い物リストの印と、手で足した物。リスト自体は献立から毎回計算する */
 export interface Shopping {
-  checks: Check[]
-  /** 「家にある」にした材料名 */
-  atHome: string[]
+  /** キーは、献立の1品か作り置きのID */
+  sources: Record<string, SourceMarks>
   extras: ExtraItem[]
-  /** 同じ名前の常備品が「ある」でも、この週は買うことにした材料名 */
-  needed?: string[]
-  bought?: BoughtStaple[]
+  bought: BoughtStaple[]
 }
 
 export interface Week {
@@ -131,8 +147,6 @@ export interface Week {
   batches?: Batch[]
   /** この週の献立に入れた作り置き */
   batchMeals?: BatchMeal[]
-  /** 買い物リストに付けた印と、手で足した物。リスト自体は献立から毎回計算する */
-  shopping?: Shopping
   /** 終わった週の、当時の料理と材料。後の編集や削除の影響を受けないように残す */
   snapshot?: { dishes: Dish[]; ingredients: Ingredient[] }
   createdAt: string
@@ -152,6 +166,8 @@ export interface AllData {
   settings: Setting[]
   /** 常備品に対応する前に書き出したファイルにはない */
   staples?: Staple[]
+  /** 買い物リストを1つにする前に書き出したファイルにはない */
+  shopping?: Shopping
 }
 
 /** 保存前の料理。材料はIDではなく名前で持つ。 */

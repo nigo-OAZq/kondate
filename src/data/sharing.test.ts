@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { buildLines, formatLine } from '../domain/shopping'
 import type { Repository } from './repository'
+import { readList } from './testList'
 import { createCloud, WIFE, type Cloud } from './testCloud'
 
 const START = '2026-12-27'
@@ -44,10 +44,9 @@ describe('2人で同じデータを使う', () => {
     expect(ids[0]).toBe(ids[1])
     for (const repo of [husband, wife]) {
       await eventually(async () => {
-        const { weeks, dishes, ingredients } = await repo.load()
-        expect(weeks).toHaveLength(1)
-        const lines = buildLines(weeks[0]!, dishes, ingredients)
-        expect(formatLine(lines.find((l) => l.name === '玉ねぎ')!)).toBe('2個')
+        const { data, list } = await readList(repo, today())
+        expect(data.weeks).toHaveLength(1)
+        expect(list).toContain('玉ねぎ 2個')
       })
     }
   })
@@ -74,26 +73,45 @@ describe('2人で同じデータを使う', () => {
     })
   })
   it('別々の行へのチェックは両方残り、消した物はチェックしても復活しない', async () => {
-    const curry = await dish(husband, 'カレーライス')
-    const id = await husband.addMeal(START, START, curry.id)
-    await husband.addExtra(START, { name: '洗剤', amount: '', section: 'household' })
+    await husband.addMeal(START, START, (await dish(husband, 'カレーライス')).id)
+    await husband.addExtra({ name: '洗剤', amount: '', section: 'household' })
     await eventually(async () => {
-      expect((await wife.load()).weeks[0]?.shopping?.extras).toHaveLength(1)
+      expect((await wife.load()).shopping.extras).toHaveLength(1)
     })
-    const { weeks, dishes, ingredients } = await wife.load()
-    const [a, b] = buildLines(weeks[0]!, dishes, ingredients)
-    const extraId = weeks[0]!.shopping!.extras[0]!.id
+    const { listed, data } = await readList(wife, today())
+    const [a, b] = listed
+    const extraId = data.shopping.extras[0]!.id
     await Promise.all([
-      husband.setChecked(id, a!, true),
-      wife.setChecked(id, b!, true),
-      husband.removeExtra(id, extraId),
-      wife.setExtraChecked(id, extraId, true),
+      husband.setChecked(a!.parts, true),
+      wife.setChecked(b!.parts, true),
+      husband.removeExtra(extraId),
+      wife.setExtraChecked(extraId, true),
     ])
     for (const repo of [husband, wife]) {
       await eventually(async () => {
-        const { shopping } = (await repo.load()).weeks[0]!
-        expect(shopping!.checks.map((c) => c.name).sort()).toEqual([a!.name, b!.name].sort())
-        expect(shopping!.extras).toEqual([])
+        const { data, listed } = await readList(repo, today())
+        expect(listed.filter((r) => r.checked).map((r) => r.name)).toEqual([a!.name, b!.name])
+        expect(data.shopping.extras).toEqual([])
+      })
+    }
+  })
+  it('片方が買った物を削除している間に、相手が別の行にチェックしても、両方残る', async () => {
+    await husband.addMeal(START, START, (await dish(husband, 'カレーライス')).id)
+    const before = (await readList(husband, today())).listed
+    const [a, b] = before
+    await husband.setChecked(a!.parts, true)
+    await eventually(async () => {
+      expect((await readList(wife, today())).listed[0]!.checked).toBe(true)
+    })
+    await Promise.all([
+      husband.removeChecked({ parts: a!.parts, stapleIds: [], extraIds: [] }),
+      wife.setChecked(b!.parts, true),
+    ])
+    for (const repo of [husband, wife]) {
+      await eventually(async () => {
+        const { listed } = await readList(repo, today())
+        expect(listed).toHaveLength(before.length - 1)
+        expect(listed.filter((r) => r.checked).map((r) => r.name)).toEqual([b!.name])
       })
     }
   })

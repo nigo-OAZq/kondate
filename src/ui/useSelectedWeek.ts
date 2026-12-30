@@ -6,7 +6,7 @@ import { defaultStartDate, initialWeek, isFinished } from '../domain/week'
 /** 見ている週。new は、まだ何も入れておらず保存していない週 */
 export type Selection = { kind: 'week'; id: string } | { kind: 'new'; startDate: string }
 
-/** 週ごとの画面（献立、買い物）が共通で受け取るもの */
+/** 週ごとの画面（献立）が受け取るもの */
 export interface WeekScreenProps {
   data: Data
   today: string

@@ -1,124 +1,174 @@
-import { useState } from 'react'
-import { buildLines, formatLine, shoppingOf } from '../domain/shopping'
-import { splitLines, stapleRows } from '../domain/staples'
+import { useRef, useState } from 'react'
+import { PlanError, type Data, type Repository } from '../data/repository'
+import { localPeriod } from '../data/shoppingPeriod'
+import {
+  activePeriod,
+  buildRows,
+  formatLine,
+  partsToSetAside,
+  sourcesOf,
+  type Period,
+} from '../domain/shopping'
+import { stapleRows } from '../domain/staples'
 import { SECTIONS, type ExtraItem } from '../domain/types'
-import { materialsOfWeek } from '../domain/week'
+import { formatDate } from '../domain/week'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExtraDialog } from './ExtraDialog'
+import { PeriodDialog } from './PeriodDialog'
 import { SectionOrderDialog } from './SectionOrderDialog'
-import { WeekNav } from './WeekNav'
-import { useSelectedWeek, type WeekScreenProps } from './useSelectedWeek'
+
+interface Props {
+  data: Data
+  today: string
+  repository: Repository
+  onChanged(): Promise<void>
+}
 
 const LABELS = new Map(SECTIONS.map((s) => [s.id, s.label]))
 
-export function ShoppingView(props: WeekScreenProps) {
-  const { data, today, repository } = props
-  const week = useSelectedWeek(props)
-  const { saved, startDate, finished, failure, clearFailure, pin, run } = week
-  const [dialog, setDialog] = useState<'extra' | 'order'>()
+const describe = (period: Period | undefined) =>
+  period
+    ? `${period.from ? formatDate(period.from) : '今日'}〜${period.to ? formatDate(period.to) : ''}の献立の分`
+    : '今日からの献立の分（全部）'
+
+export function ShoppingView({ data, today, repository, onChanged }: Props) {
+  const [failure, setFailure] = useState('')
+  const [dialog, setDialog] = useState<'extra' | 'order' | 'period'>()
   const [removing, setRemoving] = useState<ExtraItem>()
+  const [saved, setSaved] = useState(localPeriod.get)
+  // 消した直後だけ出す「元に戻す」。次の操作をするか、画面を移ると消える
+  const [removed, setRemoved] = useState<{ count: number; undo(): Promise<void> }>()
+  // 二度押しすると、2回目が「何も消していない」になり、元に戻せなくなる
+  const clearing = useRef(false)
 
-  const shopping = shoppingOf(saved)
-  const { extras } = shopping
-  const materials = saved ? materialsOfWeek(saved, data, today) : data
-  const allLines = saved ? buildLines(saved, materials.dishes, materials.ingredients) : []
-  const { listed: lines, home } = splitLines(allLines, shopping, data.staples, finished)
-  const homeNames = [...new Set(home.map((l) => l.name))]
-  const staples = stapleRows(data.staples, shopping.bought, finished)
-  const rows = [...lines, ...staples, ...extras]
-  const total = rows.length
+  const period = activePeriod(saved, today)
+  const { extras, bought } = data.shopping
+  const { listed, home } = buildRows(
+    sourcesOf(data.weeks, today, period),
+    data,
+    data.shopping,
+    data.staples,
+  )
+  const homeNames = [...new Set(home.map((r) => r.name))]
+  const staples = stapleRows(data.staples, bought)
+  const rows = [...listed, ...staples, ...extras]
   const left = rows.filter((r) => !r.checked).length
+  const done = rows.length - left
 
+  const run = async (action: () => Promise<void>) => {
+    setFailure('')
+    setRemoved(undefined)
+    try {
+      await action()
+      await onChanged()
+      return true
+    } catch (error) {
+      console.error(error)
+      setFailure(
+        error instanceof PlanError ? error.message : '保存できませんでした。もう一度試してください。',
+      )
+      return false
+    }
+  }
   const close = () => {
-    clearFailure()
+    setFailure('')
     setDialog(undefined)
+  }
+
+  const removeChecked = async () => {
+    if (clearing.current) return
+    clearing.current = true
+    let undo = async () => {}
+    const ok = await run(async () => {
+      undo = await repository.removeChecked({
+        parts: listed.filter((r) => r.checked).flatMap((r) => r.parts),
+        stapleIds: staples.filter((s) => s.checked).map((s) => s.id),
+        extraIds: extras.filter((e) => e.checked).map((e) => e.id),
+      })
+    })
+    if (ok) setRemoved({ count: done, undo })
+    clearing.current = false
   }
 
   return (
     <main>
       <header className="bar">
         <h1>買い物</h1>
-        {!finished && (
-          <button
-            type="button"
-            className="primary"
-            onClick={() => {
-              pin()
-              setDialog('extra')
-            }}
-          >
-            手で足す
-          </button>
-        )}
+        <button type="button" className="primary" onClick={() => setDialog('extra')}>
+          手で足す
+        </button>
       </header>
 
-      <WeekNav
-        week={week}
-        weeks={data.weeks}
-        today={today}
-        action={
-          <button type="button" onClick={() => setDialog('order')}>
-            売り場の順番
-          </button>
-        }
-      />
+      <div className="shop-tools">
+        <h2>{describe(period)}</h2>
+        <button type="button" onClick={() => setDialog('period')}>
+          期間を絞る
+        </button>
+        <button type="button" onClick={() => setDialog('order')}>
+          売り場の順番
+        </button>
+      </div>
       {failure && !dialog && (
         <p className="error" role="alert">
           {failure}
         </p>
       )}
-      {total > 0 && <p className="left">{left === 0 ? '全部チェック済み' : `残り ${left}件`}</p>}
-      {total === 0 && homeNames.length === 0 && (
+      {rows.length > 0 && (
+        <div className="shop-count">
+          <p className="left">{left === 0 ? '全部チェック済み' : `残り ${left}件`}</p>
+          {done > 0 && (
+            <button type="button" onClick={() => void removeChecked()}>
+              チェックした物を削除
+            </button>
+          )}
+        </div>
+      )}
+      {rows.length === 0 && homeNames.length === 0 && (
         <p className="empty">
-          {finished
-            ? '買う物はありませんでした。'
-            : '買う物はまだありません。献立で料理を選ぶと、材料がここに並びます。'}
+          {period
+            ? 'この期間に買う物はありません。'
+            : '買う物はありません。献立で料理を選ぶと、材料がここに並びます。'}
         </p>
       )}
 
       {data.sectionOrder.map((section) => {
-        const sectionLines = lines.filter((l) => l.line.section === section)
+        const sectionRows = listed.filter((r) => r.section === section)
         const sectionExtras = extras.filter((e) => e.section === section)
         const sectionStaples = staples.filter((s) => s.section === section)
-        if (sectionLines.length + sectionStaples.length + sectionExtras.length === 0) return null
+        if (sectionRows.length + sectionStaples.length + sectionExtras.length === 0) return null
         return (
           <section key={section} className="shop-section">
             <h3>{LABELS.get(section)}</h3>
             <ul>
-              {sectionLines.map(({ line, checked, increasedFrom }) => (
-                <li key={line.key} className="shop-line">
-                  <label className={checked ? 'checked' : undefined}>
+              {sectionRows.map((row) => (
+                <li key={row.key} className="shop-line">
+                  <label className={row.checked ? 'checked' : undefined}>
                     <input
                       type="checkbox"
-                      checked={checked}
-                      disabled={finished}
+                      checked={row.checked}
                       onChange={(e) => {
                         const next = e.target.checked
-                        if (saved) void run(() => repository.setChecked(saved.id, line, next))
+                        void run(() => repository.setChecked(row.parts, next))
                       }}
                     />
                     <span className="shop-text">
-                      <span className="shop-name">{line.name}</span>{' '}
-                      <span className="shop-amount">{formatLine(line)}</span>
-                      {increasedFrom && !finished && (
-                        <span className="increased">
-                          {increasedFrom}でチェックした後に増えました
-                        </span>
-                      )}
+                      <span className="shop-name">{row.name}</span>{' '}
+                      <span className="shop-amount">{formatLine(row)}</span>
+                      {row.added && <span className="increased">チェックした後に増えた分</span>}
                     </span>
                   </label>
-                  {!finished && (
-                    <button
-                      type="button"
-                      className="side"
-                      aria-label={`${line.name}は家にある`}
-                      onClick={() => {
-                        if (saved) void run(() => repository.setAtHome(saved.id, line.name, true))
-                      }}
-                    >
-                      家にある
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="side"
+                    aria-label={`${row.name}は家にある`}
+                    onClick={() =>
+                      void run(() =>
+                        repository.setAtHome(row.name, partsToSetAside(row, listed), true),
+                      )
+                    }
+                  >
+                    家にある
+                  </button>
                 </li>
               ))}
               {sectionStaples.map((staple) => (
@@ -127,10 +177,9 @@ export function ShoppingView(props: WeekScreenProps) {
                     <input
                       type="checkbox"
                       checked={staple.checked}
-                      disabled={finished}
                       onChange={(e) => {
                         const next = e.target.checked
-                        void run(() => repository.setStapleBought(startDate, staple.id, next))
+                        void run(() => repository.setStapleBought(staple.id, next))
                       }}
                     />
                     <span className="shop-text">
@@ -147,10 +196,9 @@ export function ShoppingView(props: WeekScreenProps) {
                     <input
                       type="checkbox"
                       checked={extra.checked}
-                      disabled={finished}
                       onChange={(e) => {
                         const next = e.target.checked
-                        if (saved) void run(() => repository.setExtraChecked(saved.id, extra.id, next))
+                        void run(() => repository.setExtraChecked(extra.id, next))
                       }}
                     />
                     <span className="shop-text">
@@ -158,16 +206,14 @@ export function ShoppingView(props: WeekScreenProps) {
                       <span className="shop-amount">{extra.amount}</span>
                     </span>
                   </label>
-                  {!finished && (
-                    <button
-                      type="button"
-                      className="side"
-                      aria-label={`${extra.name}を削除`}
-                      onClick={() => setRemoving(extra)}
-                    >
-                      削除
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="side"
+                    aria-label={`${extra.name}を削除`}
+                    onClick={() => setRemoving(extra)}
+                  >
+                    削除
+                  </button>
                 </li>
               ))}
             </ul>
@@ -179,33 +225,44 @@ export function ShoppingView(props: WeekScreenProps) {
         <section className="shop-section at-home">
           <h3>家にある物</h3>
           <ul>
-            {homeNames.map((name) => (
-              <li key={name} className="shop-line">
-                <span className="shop-text">
-                  <span className="shop-name">{name}</span>{' '}
-                  <span className="shop-amount">
-                    {home
-                      .filter((l) => l.name === name)
-                      .map(formatLine)
-                      .join('、')}
+            {homeNames.map((name) => {
+              const same = home.filter((r) => r.name === name)
+              return (
+                <li key={name} className="shop-line">
+                  <span className="shop-text">
+                    <span className="shop-name">{name}</span>{' '}
+                    <span className="shop-amount">{same.map(formatLine).join('、')}</span>
                   </span>
-                </span>
-                {!finished && (
                   <button
                     type="button"
                     className="side"
                     aria-label={`${name}をリストに戻す`}
-                    onClick={() => {
-                      if (saved) void run(() => repository.setAtHome(saved.id, name, false))
-                    }}
+                    onClick={() =>
+                      void run(() =>
+                        repository.setAtHome(
+                          name,
+                          same.flatMap((r) => r.parts),
+                          false,
+                        ),
+                      )
+                    }
                   >
                     戻す
                   </button>
-                )}
-              </li>
-            ))}
+                </li>
+              )
+            })}
           </ul>
         </section>
+      )}
+
+      {removed && (
+        <div className="undo" role="status">
+          {removed.count}件を削除しました
+          <button type="button" onClick={() => void run(removed.undo)}>
+            元に戻す
+          </button>
+        </div>
       )}
 
       {dialog === 'extra' && (
@@ -213,7 +270,20 @@ export function ShoppingView(props: WeekScreenProps) {
           failure={failure}
           onClose={close}
           onSubmit={async (item) => {
-            if (await run(() => repository.addExtra(startDate, item))) close()
+            if (await run(() => repository.addExtra(item))) close()
+          }}
+        />
+      )}
+      {dialog === 'period' && (
+        <PeriodDialog
+          current={period}
+          today={today}
+          onClose={close}
+          onSubmit={(next) => {
+            localPeriod.set(next)
+            setSaved(next)
+            setRemoved(undefined)
+            close()
           }}
         />
       )}
@@ -225,14 +295,14 @@ export function ShoppingView(props: WeekScreenProps) {
           onClose={close}
         />
       )}
-      {removing && saved && (
+      {removing && (
         <ConfirmDialog
           message={`「${removing.name}」をリストから削除しますか？`}
           confirmLabel="削除する"
           onClose={() => setRemoving(undefined)}
           onConfirm={() => {
             setRemoving(undefined)
-            void run(() => repository.removeExtra(saved.id, removing.id))
+            void run(() => repository.removeExtra(removing.id))
           }}
         />
       )}

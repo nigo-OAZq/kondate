@@ -18,6 +18,7 @@ import {
 import type { ReadRecipe } from '../domain/recipe'
 import { firebaseConfig, recaptchaSiteKey } from './firebaseConfig'
 import { localLastWeek } from './lastWeek'
+import { localPeriod } from './shoppingPeriod'
 import { openRepository, type Repository } from './repository'
 
 /** そのまま画面に出せる理由を持つエラー */
@@ -121,6 +122,7 @@ export function startSession(): Session {
     lastUser: () => localStorage.getItem(LAST_USER) ?? undefined,
     async clearCopy() {
       localLastWeek.set(undefined)
+      localPeriod.set(undefined)
       await clearIndexedDbPersistence(db)
       localStorage.removeItem(LAST_USER)
     },
@@ -129,6 +131,7 @@ export function startSession(): Session {
       // 前の人の控えを、別の人に見せない
       if (last && last !== uid) {
         localLastWeek.set(undefined)
+        localPeriod.set(undefined)
         await clearIndexedDbPersistence(db)
       }
       localStorage.setItem(LAST_USER, uid)

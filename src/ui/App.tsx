@@ -212,7 +212,9 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
           }
         />
       )}
-      {view.name === 'shopping' && <ShoppingView key={advanced} {...weekProps} />}
+      {view.name === 'shopping' && (
+        <ShoppingView data={data} today={today} repository={repository} onChanged={reload} />
+      )}
       {view.name === 'staples' && (
         <StaplesView data={data} repository={repository} onChanged={reload} />
       )}

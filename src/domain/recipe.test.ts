@@ -86,6 +86,16 @@ describe('登録画面に入れる', () => {
       { kind: 'text', text: '少々' },
     ])
   })
+  it('同じ材料が2回出てきたら、両方とも入れる', () => {
+    const items = [
+      item({ name: '強力粉', amount: 3, unit: '大さじ', section: 'pantry' }),
+      item({ name: '強力粉', amount: 150, unit: 'g', section: 'pantry' }),
+    ]
+    expect(rows(null, items).map((r) => r.slice(0, 3))).toEqual([
+      ['強力粉', '3', '大さじ'],
+      ['強力粉', '150', 'g'],
+    ])
+  })
   it('どう計算したかを伝える', () => {
     expect(describeServings(4)).toContain('4人分のレシピを、2人分に')
     expect(describeServings(2)).toContain('分量のまま')

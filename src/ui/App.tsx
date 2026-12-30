@@ -24,7 +24,12 @@ const TABS = [
   { name: 'settings', label: '設定' },
 ] as const
 
-export function App({ repository: opening }: { repository: Promise<Repository> }) {
+interface Props {
+  repository: Promise<Repository>
+  onLogOut(): Promise<void>
+}
+
+export function App({ repository: opening, onLogOut }: Props) {
   // today も一緒に持ち、日付をまたいで画面に戻ったときに更新する
   const [state, setState] = useState<{ repository: Repository; data: Data; today: string }>()
   const [loadFailed, setLoadFailed] = useState(false)
@@ -67,7 +72,22 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
     })
   }, [reload])
 
-  // 別のタブで変えた内容を古いデータで上書きしないよう、画面に戻ったら読み直す
+  // 相手やほかのタブの変更が届いたら読み直す
+  useEffect(() => {
+    let stop: (() => void) | undefined
+    let current = true
+    opening
+      .then((repository) => {
+        if (current) stop = repository.subscribe(() => void reload().catch(console.error))
+      })
+      .catch(() => {}) // 開けなかったことは、上の読み込みで知らせる
+    return () => {
+      current = false
+      stop?.()
+    }
+  }, [opening, reload])
+
+  // 日付をまたいで画面に戻ったときのために、読み直す
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === 'visible') reload().catch(console.error)
@@ -99,7 +119,13 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
       </main>
     )
   }
-  if (!state) return <main aria-busy="true" />
+  if (!state) {
+    return (
+      <main aria-busy="true">
+        <p className="empty">データを読み込んでいます。初めて使うときは、電波のある所で開いてください。</p>
+      </main>
+    )
+  }
   const { repository, data, today } = state
 
   if (view.name === 'form') {
@@ -164,6 +190,7 @@ export function App({ repository: opening }: { repository: Promise<Repository> }
         <SettingsView
           data={data}
           repository={repository}
+          onLogOut={onLogOut}
           onReplaced={() => {
             // 前のデータの週を選んだままにせず、開いた直後と同じ状態から始める
             latest.current.today = undefined

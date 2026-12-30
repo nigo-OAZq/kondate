@@ -10,13 +10,15 @@ interface Props {
   repository: Repository
   /** 全データを置き換えた後に呼ぶ */
   onReplaced(): Promise<void>
+  onLogOut(): Promise<void>
 }
 
 const describe = (data: { dishes: unknown[]; weeks: unknown[] }) =>
   `料理${data.dishes.length}品、献立${data.weeks.length}週分`
 
-export function SettingsView({ data, repository, onReplaced }: Props) {
+export function SettingsView({ data, repository, onReplaced, onLogOut }: Props) {
   const [file, setFile] = useState<File>()
+  const [leaving, setLeaving] = useState<{ unsent: boolean }>()
   const [incoming, setIncoming] = useState<Backup>()
   const [message, setMessage] = useState<{ text: string; error?: boolean }>()
   const [offline, setOffline] = useState<'preparing' | 'ready' | 'failed' | 'unavailable'>(
@@ -117,7 +119,7 @@ export function SettingsView({ data, repository, onReplaced }: Props) {
       <section className="setting">
         <h2>バックアップ</h2>
         <p className="hint">
-          データはこの端末の中だけにあります。なくさないように、ときどき書き出してください。パソコンとスマホの間で移すときにも使えます。
+          データは2人で共有しています。間違えて消したときに戻せるように、ときどき書き出してください。
         </p>
         <button type="button" disabled={!file} onClick={() => void exportFile()}>
           ファイルに書き出す
@@ -158,9 +160,36 @@ export function SettingsView({ data, repository, onReplaced }: Props) {
           <li>電波のある所で、ホーム画面のアイコンから一度開く</li>
         </ol>
         <p className="hint">
-          Safariで開いた画面とホーム画面のアプリでは、データが別になることがあります。いつもホーム画面から開いてください。Safariで入れたデータは、書き出してから、ホーム画面のアプリで読み込むと移せます。
+          Safariで開いた画面とホーム画面のアプリは、別々に動きます。いつもホーム画面から開いてください。ログインは、ホーム画面から開いたアプリでもう一度必要です。
         </p>
       </section>
+
+      <section className="setting">
+        <h2>ログアウト</h2>
+        <p className="hint">この端末に残した控えを消します。共有データは消えません。</p>
+        <button type="button" onClick={() => setLeaving({ unsent: repository.hasUnsent() })}>
+          ログアウトする
+        </button>
+      </section>
+
+      {leaving && (
+        <ConfirmDialog
+          message={
+            leaving.unsent
+              ? 'まだ相手に届いていない変更があります。今ログアウトすると、その変更は消えます。ログアウトしますか？'
+              : 'ログアウトしますか？ 次に使うときは、メールアドレスとパスワードが必要です。'
+          }
+          confirmLabel="ログアウトする"
+          onClose={() => setLeaving(undefined)}
+          onConfirm={() => {
+            setLeaving(undefined)
+            onLogOut().catch((error: unknown) => {
+              console.error(error)
+              setMessage({ text: 'ログアウトできませんでした。もう一度試してください。', error: true })
+            })
+          }}
+        />
+      )}
 
       {incoming && (
         <ConfirmDialog

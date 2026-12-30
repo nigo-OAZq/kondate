@@ -1,15 +1,17 @@
-import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
 import { buildLines, checkState, formatLine } from '../domain/shopping'
 import type { Dish } from '../domain/types'
 import { allBatches, isPlanned, leftoversAt, materialsOfWeek } from '../domain/week'
-import { openRepository, type Repository } from './repository'
+import type { LastWeek } from './lastWeek'
+import type { Repository } from './repository'
+import { createCloud, HUSBAND, memoryLastWeek, type Cloud } from './testCloud'
 
 const FIRST = '2026-12-27'
 const SECOND = '2027-01-03'
 const THIRD = '2027-01-10'
-let dbName: string
+let cloud: Cloud
+let lastWeek: LastWeek
 let today: string
 let repo: Repository
 let salad: Dish
@@ -30,13 +32,17 @@ const saveSalad = (name: string, potatoes: number, id?: string) =>
   })
 
 beforeEach(async () => {
-  dbName = crypto.randomUUID()
+  cloud = await createCloud()
+  lastWeek = memoryLastWeek()
   today = '2026-12-23'
-  repo = await openRepository(dbName, () => today)
+  repo = await cloud.open(() => today, HUSBAND, lastWeek)
   await saveSalad('ポテサラ', 3)
   salad = (await repo.load()).dishes.find((d) => d.name === 'ポテサラ')!
 })
-afterEach(() => repo.close())
+afterEach(async () => {
+  repo.close()
+  await cloud.close()
+})
 
 const weekAt = async (startDate: string) =>
   (await repo.load()).weeks.find((w) => w.startDate === startDate)!
@@ -60,7 +66,7 @@ describe('作り置き枠', () => {
     const ids = await Promise.all([repo.addBatch(FIRST, salad.id), repo.addBatch(FIRST, salad.id)])
     expect(new Set(ids).size).toBe(1)
     repo.close()
-    repo = await openRepository(dbName, () => today)
+    repo = await cloud.open(() => today, HUSBAND, lastWeek)
     expect((await weekAt(FIRST)).batches).toMatchObject([{ dishId: salad.id, eaten: false }])
   })
   it('外せて、買い物リストからも消える', async () => {

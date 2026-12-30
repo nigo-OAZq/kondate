@@ -1,18 +1,23 @@
-import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
 import type { AllData } from '../domain/types'
-import { openRepository, type Repository } from './repository'
+import type { Repository } from './repository'
+import { createCloud, type Cloud } from './testCloud'
 
 let today: string
 let repo: Repository
+let cloud: Cloud
 const START = '2026-12-27'
 
 beforeEach(async () => {
   today = '2026-12-23'
-  repo = await openRepository(crypto.randomUUID(), () => today)
+  cloud = await createCloud()
+  repo = await cloud.open(() => today)
 })
-afterEach(() => repo.close())
+afterEach(async () => {
+  repo.close()
+  await cloud.close()
+})
 
 /** 終わった週、今の週、印、手で足した物、設定がそろったデータを作る */
 async function fill() {
@@ -47,11 +52,13 @@ describe('書き出しと読み込み', () => {
     expect(before.weeks[0]!.snapshot).toBeDefined()
     const text = toBackupText(await repo.exportAll())
 
-    const other = await openRepository(crypto.randomUUID(), () => today)
+    const otherCloud = await createCloud()
+    const other = await otherCloud.open(() => today)
     await other.replaceAll(parseBackup(text).data)
     expect(await other.load()).toEqual(before)
     expect(await other.exportAll()).toEqual(await repo.exportAll())
     other.close()
+    await otherCloud.close()
   })
   it('読み込む前にあったデータは残らない', async () => {
     const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [] }
@@ -87,7 +94,7 @@ describe('おかしなファイルは断る', () => {
     ['ありえない日付', (d) => (d.weeks[0].startDate = '2026-02-31')],
     ['献立の料理がない', (d) => (d.weeks[1].meals[0].dishId = 'x')],
     ['当時の記録が欠けている', (d) => delete d.weeks[0].snapshot.ingredients],
-    ['チェックの量がおかしい', (d) => (d.weeks[1].shopping.checks[0].amount = null)],
+    ['チェックの量がおかしい', (d) => (d.weeks[1].shopping.checks.find((c: any) => c.unit).amount = null)],
     ['手で足した物の名前がない', (d) => (d.weeks[1].shopping.extras[0].name = '')],
     ['知らない設定', (d) => (d.settings[0].id = 'x')],
   ]

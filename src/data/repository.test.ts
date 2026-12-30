@@ -1,22 +1,29 @@
-import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DishDraft, SectionId } from '../domain/types'
-import { openRepository, type Repository } from './repository'
+import { localToday } from '../domain/week'
+import type { LastWeek } from './lastWeek'
+import type { Repository } from './repository'
 import { SEED_DISHES, SEED_SECTIONS } from './seed'
+import { createCloud, HUSBAND, memoryLastWeek, type Cloud } from './testCloud'
 
-let dbName: string
+let cloud: Cloud
+let lastWeek: LastWeek
 let repo: Repository
 
 beforeEach(async () => {
-  dbName = crypto.randomUUID()
-  repo = await openRepository(dbName)
+  cloud = await createCloud()
+  lastWeek = memoryLastWeek()
+  repo = await cloud.open(localToday, HUSBAND, lastWeek)
 })
-afterEach(() => repo.close())
+afterEach(async () => {
+  repo.close()
+  await cloud.close()
+})
 
 /** アプリを閉じて開き直す */
 async function reopen() {
   repo.close()
-  repo = await openRepository(dbName)
+  repo = await cloud.open(localToday, HUSBAND, lastWeek)
 }
 
 const draft = (name: string, items: [string, SectionId][], id?: string): DishDraft => ({

@@ -1,28 +1,33 @@
-import 'fake-indexeddb/auto'
-import { openDB } from 'idb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildLines, checkState, shoppingOf } from '../domain/shopping'
-import type { Dish, Week } from '../domain/types'
+import type { Dish } from '../domain/types'
 import { materialsOfWeek } from '../domain/week'
-import { openRepository, type Repository } from './repository'
+import type { LastWeek } from './lastWeek'
+import type { Repository } from './repository'
+import { createCloud, HUSBAND, memoryLastWeek, type Cloud } from './testCloud'
 
 const START = '2026-12-27'
 const NEXT = '2027-01-03'
-let dbName: string
+let cloud: Cloud
+let lastWeek: LastWeek
 let today: string
 let repo: Repository
 let curry: Dish
 let nikujaga: Dish
 
 beforeEach(async () => {
-  dbName = crypto.randomUUID()
+  cloud = await createCloud()
+  lastWeek = memoryLastWeek()
   today = '2026-12-23'
-  repo = await openRepository(dbName, () => today)
+  repo = await cloud.open(() => today, HUSBAND, lastWeek)
   const { dishes } = await repo.load()
   curry = dishes.find((d) => d.name === 'カレーライス')!
   nikujaga = dishes.find((d) => d.name === '肉じゃが')!
 })
-afterEach(() => repo.close())
+afterEach(async () => {
+  repo.close()
+  await cloud.close()
+})
 
 async function view(index = 0) {
   const data = await repo.load()
@@ -104,8 +109,9 @@ describe('「家にある」と、手で足した物', () => {
     await repo.addExtra(START, { name: '洗剤', amount: '2本', section: 'household' })
     const [wrap] = (await view()).shopping.extras
     await repo.setExtraChecked(id, wrap!.id, true)
+    await expect.poll(() => repo.hasUnsent()).toBe(false)
     repo.close()
-    repo = await openRepository(dbName, () => today)
+    repo = await cloud.open(() => today, HUSBAND, lastWeek)
     expect((await view()).shopping.extras).toMatchObject([
       { name: 'ラップ', checked: true },
       { name: '洗剤', checked: false },
@@ -154,32 +160,7 @@ describe('売り場の順番', () => {
   it('変えた順番が残り、続けて押した分も効く', async () => {
     await Promise.all([repo.moveSection('fish', -1), repo.moveSection('fish', -1)])
     repo.close()
-    repo = await openRepository(dbName, () => today)
+    repo = await cloud.open(() => today, HUSBAND, lastWeek)
     expect((await repo.load()).sectionOrder.slice(0, 3)).toEqual(['fish', 'produce', 'meat'])
   })
-})
-
-it('機能2の版で作った週は、更新しても残り、空のリストで始まる', async () => {
-  const name = crypto.randomUUID()
-  const week: Week = {
-    id: 'w',
-    startDate: START,
-    meals: [{ id: 'm', date: START, dishId: curry.id, servings: 2 }],
-    createdAt: '',
-    updatedAt: '',
-  }
-  const old = await openDB(name, 2, {
-    upgrade(db) {
-      db.createObjectStore('dishes', { keyPath: 'id' }).put(curry)
-      db.createObjectStore('ingredients', { keyPath: 'id' })
-      db.createObjectStore('weeks', { keyPath: 'id' }).put(week)
-    },
-  })
-  old.close()
-  const upgraded = await openRepository(name, () => today)
-  await upgraded.setAtHome('w', '玉ねぎ', true)
-  const data = await upgraded.load()
-  upgraded.close()
-  expect(data.dishes).toHaveLength(1)
-  expect(data.weeks).toMatchObject([{ meals: week.meals, shopping: { atHome: ['玉ねぎ'] } }])
 })

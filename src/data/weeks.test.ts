@@ -1,26 +1,31 @@
-import 'fake-indexeddb/auto'
-import { openDB } from 'idb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Dish } from '../domain/types'
 import { materialsOfWeek } from '../domain/week'
-import { openRepository, type Repository } from './repository'
+import type { LastWeek } from './lastWeek'
+import type { Repository } from './repository'
+import { createCloud, HUSBAND, memoryLastWeek, type Cloud } from './testCloud'
 
 const START = '2026-12-27'
-let dbName: string
+let cloud: Cloud
+let lastWeek: LastWeek
 let today: string
 let repo: Repository
 let curry: Dish
 let soup: Dish
 
 beforeEach(async () => {
-  dbName = crypto.randomUUID()
+  cloud = await createCloud()
+  lastWeek = memoryLastWeek()
   today = '2026-12-23'
-  repo = await openRepository(dbName, () => today)
+  repo = await cloud.open(() => today, HUSBAND, lastWeek)
   const { dishes } = await repo.load()
   curry = dishes.find((d) => d.name === 'カレーライス')!
   soup = dishes.find((d) => d.name === 'みそ汁')!
 })
-afterEach(() => repo.close())
+afterEach(async () => {
+  repo.close()
+  await cloud.close()
+})
 
 const weeks = async () => (await repo.load()).weeks
 const firstWeek = async () => (await weeks())[0]!
@@ -33,7 +38,7 @@ describe('献立に料理を足す', () => {
     await repo.addMeal(START, START, soup.id)
     await repo.addMeal(START, '2026-12-30', soup.id)
     repo.close()
-    repo = await openRepository(dbName, () => today)
+    repo = await cloud.open(() => today, HUSBAND, lastWeek)
     expect(await weeks()).toHaveLength(1)
     expect((await firstWeek()).meals.map((m) => [m.date, m.dishId, m.servings])).toEqual([
       [START, curry.id, 2],
@@ -136,7 +141,7 @@ describe('最後に見ていた週', () => {
     expect((await repo.load()).lastWeekId).toBeUndefined()
     await repo.rememberWeek(next)
     repo.close()
-    repo = await openRepository(dbName, () => today)
+    repo = await cloud.open(() => today, HUSBAND, lastWeek)
     expect((await repo.load()).lastWeekId).toBe(next)
     today = '2027-01-02'
     expect((await repo.load()).lastWeekId).toBe(next)
@@ -170,20 +175,4 @@ describe('料理の削除', () => {
     await repo.deleteDish(curry.id)
     expect((await firstWeek()).meals.map((m) => m.dishId)).toEqual([soup.id])
   })
-})
-
-it('機能1の版で保存した料理は、更新しても残り、定番も増えない', async () => {
-  const name = crypto.randomUUID()
-  const old = await openDB(name, 1, {
-    upgrade(db) {
-      db.createObjectStore('dishes', { keyPath: 'id' }).put({ ...curry, name: '自分のカレー' })
-      db.createObjectStore('ingredients', { keyPath: 'id' })
-    },
-  })
-  old.close()
-  const upgraded = await openRepository(name, () => today)
-  const data = await upgraded.load()
-  upgraded.close()
-  expect(data.dishes.map((d) => d.name)).toEqual(['自分のカレー'])
-  expect(data.weeks).toEqual([])
 })

@@ -18,4 +18,4 @@ export const firebaseConfig: FirebaseOptions = {
  * スクショの読み取りを、公開しているこのアプリからだけ使えるようにする、App Check用のサイトキー。
  * これも公開される値で、秘密ではない。対になる秘密の鍵は、ここへ書かない。
  */
-export const recaptchaSiteKey = ''
+export const recaptchaSiteKey = '6LduZVQuAAAAAFepTA3HmSWnIU5Eg08GqwogySsG'

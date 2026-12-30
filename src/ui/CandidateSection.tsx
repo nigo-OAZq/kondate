@@ -1,17 +1,27 @@
 import type { Candidate, DishKind } from '../domain/types'
 import { kindOrder } from '../domain/kinds'
+import { DishName } from './DishDialog'
 
 interface Props {
   /** 料理ごとの候補。items は1回分ずつで、買った分が先 */
   candidates: { dishId: string; name: string; kind: DishKind; items: Candidate[] }[]
   finished: boolean
+  /** 料理の中身を開く操作 */
+  openerOf(dishId: string): (() => void) | undefined
   onPick(): void
   onAdd(dishId: string): void
   onRemove(candidateId: string): void
 }
 
 /** 日付を決めずに入れておく、今週の副菜と汁物 */
-export function CandidateSection({ candidates, finished, onPick, onAdd, onRemove }: Props) {
+export function CandidateSection({
+  candidates,
+  finished,
+  openerOf,
+  onPick,
+  onAdd,
+  onRemove,
+}: Props) {
   if (finished && candidates.length === 0) return null
   const sorted = [...candidates].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
   return (
@@ -32,7 +42,7 @@ export function CandidateSection({ candidates, finished, onPick, onAdd, onRemove
         <ul className="meals">
           {sorted.map(({ dishId, name, items }) => (
             <li key={dishId} className="meal">
-              <span className="meal-name">{name}</span>
+              <DishName name={name} onOpen={openerOf(dishId)} />
               <span className="stepper">
                 {!finished && (
                   <button

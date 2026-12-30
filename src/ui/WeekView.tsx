@@ -14,6 +14,7 @@ import { kindOf, kindOrder } from '../domain/kinds'
 import { BatchSection } from './BatchSection'
 import { CandidateSection } from './CandidateSection'
 import { ConfirmDialog } from './ConfirmDialog'
+import { DishDialog, DishName, type ShownDish } from './DishDialog'
 import { DishPicker } from './DishPicker'
 import { MoveMealDialog } from './MoveMealDialog'
 import { StartDateDialog } from './StartDateDialog'
@@ -52,18 +53,27 @@ export function WeekView(props: Props) {
   }
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
+  const [shown, setShown] = useState<ShownDish>()
   const [pickingCandidate, setPickingCandidate] = useState(false)
   const [removingBatch, setRemovingBatch] = useState<string>()
   const [movingId, setMovingId] = useState<string>()
   const [changingStart, setChangingStart] = useState(false)
 
   const dates = weekDates(startDate)
-  const { dishes } = saved ? materialsOfWeek(saved, data, today) : data
+  const materials = saved ? materialsOfWeek(saved, data, today) : data
+  const { dishes } = materials
   const dishById = new Map(dishes.map((d) => [d.id, d]))
   const meals = saved?.meals ?? []
   const batchMeals = batchMealsOf(saved)
   const made = allBatches(weeks, data, today)
   const madeById = new Map(made.map((b) => [b.id, b]))
+  /** 料理の中身を開く。前の週に作った残りは、その週の内容から探す。見つからなければ undefined */
+  const opener = (dishId: string | undefined, weekId = saved?.id) => {
+    const week = weeks.find((w) => w.id === weekId)
+    const from = week ? materialsOfWeek(week, data, today) : materials
+    const dish = from.dishes.find((d) => d.id === dishId)
+    return dish && (() => setShown({ dish, ingredients: from.ingredients }))
+  }
   const batches = made.filter((b) => b.weekId === saved?.id)
   const leftovers = leftoversAt(startDate, made)
   const hiddenCount = [...meals, ...batchMeals].filter((m) => !dates.includes(m.date)).length
@@ -191,6 +201,7 @@ export function WeekView(props: Props) {
         batches={batches}
         leftovers={leftovers}
         finished={finished}
+        openerOf={(batch) => opener(batch.dishId, batch.weekId)}
         onPick={() => {
           pin()
           setPickingBatch(true)
@@ -204,6 +215,7 @@ export function WeekView(props: Props) {
       <CandidateSection
         candidates={candidates}
         finished={finished}
+        openerOf={(dishId) => opener(dishId)}
         onPick={() => {
           pin()
           setPickingCandidate(true)
@@ -219,16 +231,16 @@ export function WeekView(props: Props) {
           const empty = dayMeals.length + dayBatches.length === 0
           const rows = [
             ...dayBatches.map((meal) => {
-              const { name = '', kind = 'main' as const } = madeById.get(meal.batchId) ?? {}
+              const batch = madeById.get(meal.batchId)
+              const { name = '', kind = 'main' as const } = batch ?? {}
               return {
                 key: meal.id,
                 kind,
                 node: (
                   <>
-                    <span className="meal-name">
-                      {name}
+                    <DishName name={name} onOpen={opener(batch?.dishId, batch?.weekId)}>
                       <span className="made-in">作り置き</span>
-                    </span>
+                    </DishName>
                     {!finished && saved && (
                       <span className="stepper">
                         <button
@@ -255,10 +267,9 @@ export function WeekView(props: Props) {
                 kind: dish ? kindOf(dish) : ('main' as const),
                 node: (
                   <>
-                    <span className="meal-name">
-                      {name}
+                    <DishName name={name} onOpen={opener(meal.dishId)}>
                       {meal.fromCandidates && <span className="made-in">候補から</span>}
-                    </span>
+                    </DishName>
                     {!finished && saved && (
                       <span className="stepper">
                         <button
@@ -391,6 +402,7 @@ export function WeekView(props: Props) {
           }}
         />
       )}
+      {shown && <DishDialog {...shown} onClose={() => setShown(undefined)} />}
       {moving && saved && (
         <MoveMealDialog
           name={dishById.get(moving.dishId)?.name ?? ''}

@@ -80,7 +80,7 @@ describe('登録画面に入れる', () => {
   })
   it('入れたままの形で保存できる', () => {
     const items = [item(), item({ name: '塩', amount: null, words: '少々', section: 'pantry' })]
-    const values = { name: '新作', kind: 'main' as const, rows: toRows({ name: '', kind: null, servings: 4, items }, []) }
+    const values = { name: '新作', kind: 'main' as const, url: '', memo: '', rows: toRows({ name: '', kind: null, servings: 4, items }, []) }
     expect(parseForm(values).draft!.items.map((i) => i.quantity)).toEqual([
       { kind: 'number', value: 1, unit: '個' },
       { kind: 'text', text: '少々' },

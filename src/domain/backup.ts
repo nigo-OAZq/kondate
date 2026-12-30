@@ -1,4 +1,5 @@
 import { isDishKind } from './kinds'
+import { isLink } from './link'
 import { itemKey } from './shopping'
 import { STAPLE_STATES } from './staples'
 import { SECTIONS, type AllData } from './types'
@@ -7,7 +8,7 @@ import { isValidDate } from './week'
 const APP = 'kondate'
 /**
  * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにし、
- * 6 で目安の重さ、7 で料理の区分と、副菜・汁物の候補を追加した。
+ * 6 で目安の重さ、7 で料理の区分、リンク、メモと、副菜・汁物の候補を追加した。
  * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
  */
 const FORMAT = 7
@@ -71,6 +72,8 @@ function isMaterials(dishes: unknown, ingredients: unknown): boolean {
         isFilled(d.id) &&
         isFilled(d.name) &&
         (d.kind === undefined || isDishKind(d.kind)) &&
+        (d.url === undefined || isLink(d.url)) &&
+        (d.memo === undefined || isText(d.memo)) &&
         isServings(d.servings) &&
         isText(d.createdAt) &&
         isText(d.updatedAt) &&

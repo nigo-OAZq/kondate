@@ -55,11 +55,13 @@ function toFormValues(
   initialKind: DishKind,
   ingredients: Ingredient[],
 ): FormValues {
-  if (!dish) return { name: '', kind: initialKind, rows: [emptyRow()] }
+  if (!dish) return { name: '', kind: initialKind, rows: [emptyRow()], url: '', memo: '' }
   const byId = new Map(ingredients.map((i) => [i.id, i]))
   return {
     name: dish.name,
     kind: kindOf(dish),
+    url: dish.url ?? '',
+    memo: dish.memo ?? '',
     rows: dish.items.map((item) => {
       const ingredient = byId.get(item.ingredientId)
       const section = ingredient?.section ?? 'other'
@@ -113,6 +115,7 @@ export function DishForm({
     try {
       const recipe = await onRead(images)
       setValues((v) => ({
+        ...v,
         name: recipe.name,
         kind: recipe.kind ?? v.kind,
         rows: toRows(recipe, ingredients),
@@ -354,6 +357,34 @@ export function DishForm({
           <button type="button" className="add-row" onClick={() => setRows((r) => [...r, emptyRow()])}>
             材料を足す
           </button>
+
+          <label className="field">
+            <span>元のレシピのリンク（なくてもよい）</span>
+            <input
+              type="url"
+              value={values.url}
+              maxLength={2000}
+              placeholder="https://"
+              aria-invalid={!!errors.url}
+              onChange={(e) => {
+                const url = e.target.value
+                setValues((v) => ({ ...v, url }))
+              }}
+            />
+            {errors.url && <span className="error">{errors.url}</span>}
+          </label>
+          <label className="field">
+            <span>メモ（なくてもよい）</span>
+            <textarea
+              value={values.memo}
+              maxLength={1000}
+              rows={4}
+              onChange={(e) => {
+                const memo = e.target.value
+                setValues((v) => ({ ...v, memo }))
+              }}
+            />
+          </label>
         </div>
 
         {onDelete && (

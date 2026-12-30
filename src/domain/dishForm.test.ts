@@ -53,12 +53,16 @@ describe('parseForm', () => {
     const result = parseForm({
       name: ' カレー ',
       kind: 'main',
+      url: ' https://example.com/Ａ ',
+      memo: ' 弱火で\n10分 ',
       rows: [row({ name: ' 玉ねぎ　' }), row({ key: 'b', name: '', amount: '', unit: '' })],
     })
     expect(result.draft).toEqual({
       id: undefined,
       name: 'カレー',
       kind: 'main',
+      url: 'https://example.com/Ａ',
+      memo: '弱火で\n10分',
       items: [
         { name: '玉ねぎ', section: 'produce', quantity: { kind: 'number', value: 1, unit: '個' } },
       ],
@@ -68,9 +72,12 @@ describe('parseForm', () => {
     const { errors } = parseForm({
       name: '　',
       kind: 'main',
+      url: 'javascript:alert(1)',
+      memo: '',
       rows: [row({ key: 'a', name: '' }), row({ key: 'b', amount: '' })],
     })
     expect(errors?.name).toBeTruthy()
+    expect(errors?.url).toContain('https://')
     expect(errors?.rows.a?.name).toBeTruthy()
     expect(errors?.rows.b?.amount).toBeTruthy()
   })

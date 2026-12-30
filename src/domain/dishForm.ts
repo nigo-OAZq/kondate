@@ -1,3 +1,4 @@
+import { isLink } from './link'
 import type { DishDraft, DishKind, Ingredient, Quantity, SectionId } from './types'
 
 /** 前後の空白と、全角・半角の違いをそろえる。 */
@@ -22,10 +23,13 @@ export interface FormValues {
   name: string
   kind: DishKind
   rows: FormRow[]
+  url: string
+  memo: string
 }
 
 export interface FormErrors {
   name?: string
+  url?: string
   /** 行の key ごとのエラー */
   rows: Record<string, { name?: string; amount?: string }>
 }
@@ -64,6 +68,10 @@ export function parseForm(
   const name = values.name.trim()
   if (name === '') errors.name = '料理名を入れてください'
 
+  // 全角・半角をそろえるとリンクが変わってしまうので、前後の空白だけを取る
+  const url = values.url.trim()
+  if (url !== '' && !isLink(url)) errors.url = 'https:// から始まるリンクを1つだけ入れてください'
+
   const items: DishDraft['items'] = []
   for (const row of values.rows) {
     const rowName = normalizeText(row.name)
@@ -80,10 +88,10 @@ export function parseForm(
     }
   }
 
-  if (errors.name || Object.keys(errors.rows).length > 0) {
+  if (errors.name || errors.url || Object.keys(errors.rows).length > 0) {
     return { draft: null, errors }
   }
-  return { draft: { id, name, kind: values.kind, items }, errors: null }
+  return { draft: { id, name, kind: values.kind, url, memo: values.memo.trim(), items }, errors: null }
 }
 
 /** 材料名を変える。すでにある材料なら、その売り場に合わせる。 */

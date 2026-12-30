@@ -208,11 +208,11 @@ describe('目安の重さに対応する前のファイル', () => {
 
 describe('料理の区分に対応する前のファイル', () => {
   it('読み込め、区分はないまま。新しいファイルでは区分も元に戻る', async () => {
-    await repo.saveDish({ name: '豚汁', kind: 'soup', items: [] })
+    await repo.saveDish({ name: '豚汁', kind: 'soup', url: 'https://example.com/a', memo: 'メモ', items: [] })
     const before = await repo.exportAll()
     await repo.replaceAll(parseBackup(toBackupText(before)).data)
     expect(await repo.exportAll()).toEqual(before)
-    expect(before.dishes.find((d) => d.name === '豚汁')).toMatchObject({ kind: 'soup' })
+    expect(before.dishes.find((d) => d.name === '豚汁')).toMatchObject({ kind: 'soup', url: 'https://example.com/a', memo: 'メモ' })
 
     const file = JSON.parse(toBackupText(before))
     file.format = 6
@@ -238,6 +238,8 @@ describe('おかしなファイルは断る', () => {
     ['人数が0', (d) => (d.dishes[0].servings = 0)],
     ['候補の料理がない', (d) => (d.weeks[1].candidates = [{ id: 'c', dishId: 'x' }])],
     ['候補と献立のIDが重複', (d) => (d.weeks[1].candidates = [{ ...d.weeks[1].meals[0] }])],
+    ['開いてはいけないリンク', (d) => (d.dishes[0].url = 'javascript:alert(1)')],
+    ['メモが文字でない', (d) => (d.dishes[0].memo = {})],
     ['知らない区分', (d) => (d.dishes[0].kind = 'x')],
     ['数量が文字', (d) => (d.dishes[0].items[0].quantity = { kind: 'number', value: '1', unit: '' })],
     ['材料が足りない', (d) => d.ingredients.pop()],

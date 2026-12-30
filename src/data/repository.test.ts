@@ -102,6 +102,21 @@ describe('料理の区分', () => {
   })
 })
 
+describe('元のリンクとメモ', () => {
+  it('付けて保存でき、渡さない保存では残り、空にすると消える', async () => {
+    const url = 'https://example.com/a'
+    await repo.saveDish({ ...draft('豚汁', []), url, memo: '弱火で\n10分' })
+    const { id } = (await findDish('豚汁'))!
+    await repo.saveDish(draft('豚汁改', [], id))
+    await reopen()
+    expect(await findDish('豚汁改')).toMatchObject({ url, memo: '弱火で\n10分' })
+    await repo.saveDish({ ...draft('豚汁改', [], id), url: '', memo: '' })
+    const saved = await findDish('豚汁改')
+    expect(saved).not.toHaveProperty('url')
+    expect(saved).not.toHaveProperty('memo')
+  })
+})
+
 describe('材料と売り場の共有', () => {
   it('同じ名前の材料は1つだけで、売り場の変更がほかの料理にも効く', async () => {
     const [before] = await findIngredient('豆腐')

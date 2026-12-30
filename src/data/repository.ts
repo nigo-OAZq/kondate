@@ -910,6 +910,8 @@ export async function openRepository(
           id,
           name: draft.name,
           kind: draft.kind ?? current?.kind,
+          url: (draft.url ?? current?.url) || undefined,
+          memo: (draft.memo ?? current?.memo) || undefined,
           servings: KEPT_SERVINGS,
           items,
           createdAt: dishes.get(id)?.createdAt ?? now,

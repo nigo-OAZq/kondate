@@ -1,3 +1,4 @@
+import { DishName } from './DishDialog'
 import { formatDate, type MadeBatch } from '../domain/week'
 
 interface Props {
@@ -6,6 +7,8 @@ interface Props {
   /** 前の週に作った残り */
   leftovers: MadeBatch[]
   finished: boolean
+  /** 料理の中身を開く操作。料理が見つからなければ undefined */
+  openerOf(batch: MadeBatch): (() => void) | undefined
   onPick(): void
   onRemove(batchId: string): void
   onSetEaten(batch: MadeBatch, eaten: boolean): void
@@ -15,6 +18,7 @@ export function BatchSection({
   batches,
   leftovers,
   finished,
+  openerOf,
   onPick,
   onRemove,
   onSetEaten,
@@ -39,7 +43,7 @@ export function BatchSection({
             const { id, name, eaten } = batch
             return (
               <li key={id} className="meal">
-                <span className="meal-name">{name}</span>
+                <DishName name={name} onOpen={openerOf(batch)} />
                 <span className="batch-actions">
                   {eaten && <span className="eaten-mark">食べきった</span>}
                   <button
@@ -71,10 +75,9 @@ export function BatchSection({
           <ul className="meals" aria-label="残ってる作り置き">
             {leftovers.map((leftover) => (
               <li key={leftover.id} className="meal">
-                <span className="meal-name">
-                  {leftover.name}
+                <DishName name={leftover.name} onOpen={openerOf(leftover)}>
                   <span className="made-in">{formatDate(leftover.weekStart)}からの週の分</span>
-                </span>
+                </DishName>
                 <span className="batch-actions">
                   <button
                     type="button"

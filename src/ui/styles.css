@@ -65,6 +65,7 @@ h2 {
 /* 16px未満だと、iPhoneで入力するときに画面が拡大される */
 button,
 input,
+textarea,
 select {
   font: inherit;
   font-size: 16px;
@@ -96,6 +97,7 @@ button:disabled {
 }
 
 input,
+textarea,
 select {
   width: 100%;
   min-width: 0;
@@ -387,6 +389,61 @@ dialog p {
   margin: 0 0 20px;
 }
 
+textarea {
+  display: block;
+  resize: vertical;
+}
+
+.dish-dialog {
+  max-height: calc(100dvh - 48px);
+}
+
+.ingredients {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.ingredients li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px dashed var(--line);
+}
+
+.ingredients li:first-child {
+  border-top: 0;
+}
+
+.ingredients span {
+  min-width: 0;
+}
+
+.dialog-title + .hint {
+  margin-bottom: 16px;
+}
+
+.memo {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--bg);
+  white-space: pre-wrap;
+}
+
+.open-link {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  margin-bottom: 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
 .dialog-title {
   margin: 0 0 16px;
 }
@@ -579,6 +636,20 @@ dialog p {
   min-width: 0;
   padding: 6px 0;
   overflow-wrap: anywhere;
+}
+
+/* 押せると分かるように、点線の下線を付ける */
+button.meal-name {
+  min-height: 44px;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  text-decoration: underline dotted var(--edge);
+  text-underline-offset: 5px;
+}
+
+button.meal-name .made-in {
+  text-decoration: none;
 }
 
 .meal > .stepper,

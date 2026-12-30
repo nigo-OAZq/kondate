@@ -41,6 +41,9 @@ export interface Dish {
   kind?: DishKind
   /** 人数の設定があったころの名残。前の版のアプリのためだけに残し、使わない */
   servings?: number
+  /** 元のレシピのリンク。開く前に isLink で調べる */
+  url?: string
+  memo?: string
   items: DishItem[]
   createdAt: string
   updatedAt: string
@@ -208,6 +211,9 @@ export interface DishDraft {
   name: string
   /** 省くと、今の区分のまま */
   kind?: DishKind
+  /** 省くと今のまま、空なら消す */
+  url?: string
+  memo?: string
   items: { name: string; section: SectionId; quantity: Quantity }[]
   /** 編集を始めたときの updatedAt。その後に相手が変えていたら、保存しない */
   baseUpdatedAt?: string

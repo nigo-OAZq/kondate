@@ -1,5 +1,5 @@
 import { kindOf } from './kinds'
-import type { Batch, BatchMeal, Dish, DishKind, Ingredient, Week } from './types'
+import type { Batch, BatchMeal, Candidate, Dish, DishKind, Ingredient, Shopping, Week } from './types'
 
 /** 日付は 'YYYY-MM-DD' の文字列で扱う。文字列のまま前後を比べられる。 */
 export const DAYS_IN_WEEK = 7
@@ -131,10 +131,30 @@ export const batchesOf = (week: Week | undefined): Batch[] => week?.batches ?? [
 
 export const batchMealsOf = (week: Week | undefined): BatchMeal[] => week?.batchMeals ?? []
 
-/** その週の献立か作り置きで使っているか */
+export const candidatesOf = (week: Week | undefined): Candidate[] => week?.candidates ?? []
+
+/**
+ * 候補を料理ごとにまとめる。同じ料理の中は、もう買った（チェックした）分を先にする。
+ * 日付に入れるときは先頭から使い、回数を減らすときは後ろから外すと、買った分が無駄にならない
+ */
+export function groupCandidates(
+  week: Week | undefined,
+  shopping: Shopping,
+): { dishId: string; items: Candidate[] }[] {
+  const isBought = ({ id }: Candidate) =>
+    Object.values(shopping.sources[id]?.items ?? {}).some((m) => m.checked || m.bought)
+  const all = candidatesOf(week)
+  return [...new Set(all.map((c) => c.dishId))].map((dishId) => {
+    const items = all.filter((c) => c.dishId === dishId)
+    return { dishId, items: [...items.filter(isBought), ...items.filter((c) => !isBought(c))] }
+  })
+}
+
+/** その週の献立か作り置き、候補で使っているか */
 export const usesDish = (week: Week, dishId: string): boolean =>
   week.meals.some((m) => m.dishId === dishId) ||
-  batchesOf(week).some((b) => b.dishId === dishId)
+  batchesOf(week).some((b) => b.dishId === dishId) ||
+  candidatesOf(week).some((c) => c.dishId === dishId)
 
 /** 今の週か先の週で使っているか */
 export function isPlanned(dishId: string, weeks: Week[], today: string): boolean {

@@ -53,6 +53,17 @@ export interface Meal {
   dishId: string
   /** 人数の設定があったころに終わった週にだけ残る。もう使わない */
   servings?: number
+  /** 「今週の副菜・汁物」の候補から入れた物か。外すと候補に戻る */
+  fromCandidates?: true
+}
+
+/**
+ * 「今週の副菜・汁物」の候補。日付を決めていない献立の1回分で、3回分なら3つ持つ。
+ * 日付に入れるときも戻すときもIDを変えないので、買い物リストの印が残り、二重に数えない
+ */
+export interface Candidate {
+  id: string
+  dishId: string
 }
 
 /** 作り置き。日付がなく、材料は料理に登録した分量のまま使う */
@@ -154,6 +165,8 @@ export interface Week {
   batches?: Batch[]
   /** この週の献立に入れた作り置き */
   batchMeals?: BatchMeal[]
+  /** 今週の副菜・汁物の候補。対応する前の週にはない */
+  candidates?: Candidate[]
   /** 終わった週の、当時の料理と材料。後の編集や削除の影響を受けないように残す */
   snapshot?: { dishes: Dish[]; ingredients: Ingredient[] }
   createdAt: string

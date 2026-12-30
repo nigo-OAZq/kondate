@@ -236,6 +236,8 @@ describe('おかしなファイルは断る', () => {
     ['料理の一覧がない', (d) => delete d.dishes],
     ['料理のIDが重複', (d) => d.dishes.push(d.dishes[0])],
     ['人数が0', (d) => (d.dishes[0].servings = 0)],
+    ['候補の料理がない', (d) => (d.weeks[1].candidates = [{ id: 'c', dishId: 'x' }])],
+    ['候補と献立のIDが重複', (d) => (d.weeks[1].candidates = [{ ...d.weeks[1].meals[0] }])],
     ['知らない区分', (d) => (d.dishes[0].kind = 'x')],
     ['数量が文字', (d) => (d.dishes[0].items[0].quantity = { kind: 'number', value: '1', unit: '' })],
     ['材料が足りない', (d) => d.ingredients.pop()],

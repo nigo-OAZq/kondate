@@ -603,6 +603,16 @@ dialog p {
   font-size: 14px;
 }
 
+.times {
+  min-width: 28px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.batches .stepper button:last-child {
+  margin-right: -14px;
+}
+
 .meal .remove {
   margin-right: -14px;
 }

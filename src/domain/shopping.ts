@@ -11,7 +11,7 @@ import {
   type Weight,
 } from './types'
 import { convertUnit } from './weights'
-import { batchesOf, isFinished, weekDates, weekEnd } from './week'
+import { batchesOf, candidatesOf, isFinished, weekDates, weekEnd } from './week'
 
 /** 材料をそろえる期間。片方だけでもよい */
 export interface Period {
@@ -82,7 +82,7 @@ export function periodProblem({ from, to }: Period, today: string): string | nul
 
 /**
  * 買い物リストに載せる献立。今日より前の献立と、7日間から外れた日の献立は載せない。
- * 作り置きは日付がないので、終わっていない週の分を、期間がその週と1日でも重なれば載せる。
+ * 作り置きと、副菜・汁物の候補は日付がないので、終わっていない週の分を、期間がその週と1日でも重なれば載せる。
  */
 export function sourcesOf(weeks: Week[], today: string, period?: Period): Source[] {
   const from = period?.from && period.from > today ? period.from : today
@@ -95,7 +95,9 @@ export function sourcesOf(weeks: Week[], today: string, period?: Period): Source
       const dates = weekDates(week.startDate)
       return [
         ...week.meals.filter((m) => dates.includes(m.date) && isWithin(m.date, m.date)),
-        ...batchesOf(week).filter(() => isWithin(week.startDate, until)),
+        ...[...batchesOf(week), ...candidatesOf(week)].filter(() =>
+          isWithin(week.startDate, until),
+        ),
       ].map(({ id, dishId }) => ({ id, dishId, until }))
     })
 }

@@ -14,6 +14,7 @@ import {
   SECTIONS,
   type Dish,
   type DishDraft,
+  type DishKind,
   type Ingredient,
   type SectionId,
 } from '../domain/types'
@@ -26,8 +27,10 @@ const UNITS = ['個', '本', '枚', 'g', 'ml', '大さじ', '小さじ', '丁', 
 interface Props {
   /** 新規のときは undefined */
   dish?: Dish
+  /** 新しい料理に、最初から付けておく区分 */
+  initialKind: DishKind
   ingredients: Ingredient[]
-  /** 今の週か先の週の、献立か作り置きで使っているか */
+  /** 今の週か先の週の、献立か作り置き、候補で使っているか */
   planned: boolean
   /** 見出しの下に出す案内 */
   note?: string
@@ -47,8 +50,12 @@ const emptyRow = (): FormRow => ({
   chosenSection: 'produce',
 })
 
-function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormValues {
-  if (!dish) return { name: '', kind: 'main', rows: [emptyRow()] }
+function toFormValues(
+  dish: Dish | undefined,
+  initialKind: DishKind,
+  ingredients: Ingredient[],
+): FormValues {
+  if (!dish) return { name: '', kind: initialKind, rows: [emptyRow()] }
   const byId = new Map(ingredients.map((i) => [i.id, i]))
   return {
     name: dish.name,
@@ -69,8 +76,18 @@ function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormVa
   }
 }
 
-export function DishForm({ dish, ingredients, planned, note, onRead, onSave, onDelete, onCancel }: Props) {
-  const [initial] = useState(() => toFormValues(dish, ingredients))
+export function DishForm({
+  dish,
+  initialKind,
+  ingredients,
+  planned,
+  note,
+  onRead,
+  onSave,
+  onDelete,
+  onCancel,
+}: Props) {
+  const [initial] = useState(() => toFormValues(dish, initialKind, ingredients))
   const [seenSections] = useState(() =>
     Object.fromEntries(ingredients.map((i) => [i.name, i.section])),
   )
@@ -364,7 +381,7 @@ export function DishForm({ dish, ingredients, planned, note, onRead, onSave, onD
         <ConfirmDialog
           message={
             planned
-              ? `「${dish?.name}」は献立か作り置きで使っています。削除すると、今の週と先の週の献立と作り置きからも外れます。元には戻せません。`
+              ? `「${dish?.name}」は献立か作り置き、副菜・汁物の候補で使っています。削除すると、今の週と先の週のそれらからも外れます。元には戻せません。`
               : `「${dish?.name}」を削除しますか？ 元には戻せません。`
           }
           confirmLabel="削除する"

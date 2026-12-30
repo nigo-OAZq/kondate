@@ -4,6 +4,7 @@ import {
   allBatches,
   batchMealsOf,
   formatDate,
+  groupCandidates,
   leftoversAt,
   materialsOfWeek,
   startDateProblem,
@@ -11,6 +12,7 @@ import {
 } from '../domain/week'
 import { kindOf, kindOrder } from '../domain/kinds'
 import { BatchSection } from './BatchSection'
+import { CandidateSection } from './CandidateSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { DishPicker } from './DishPicker'
 import { MoveMealDialog } from './MoveMealDialog'
@@ -42,14 +44,15 @@ export function WeekView(props: Props) {
     return done
   }
   /** 直前に選んだ料理の保存に失敗したら、理由が見えるように、選ぶ画面に残る */
-  const addDish = async (date?: string) => {
+  const addDish = async (date?: string, candidate = false) => {
     setLeaving(true)
     const saving = sending.current
     if (saving && !(await saving)) setLeaving(false)
-    else props.onAddDish({ weekId: saved?.id, startDate, date })
+    else props.onAddDish({ weekId: saved?.id, startDate, date, candidate })
   }
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
+  const [pickingCandidate, setPickingCandidate] = useState(false)
   const [removingBatch, setRemovingBatch] = useState<string>()
   const [movingId, setMovingId] = useState<string>()
   const [changingStart, setChangingStart] = useState(false)
@@ -76,6 +79,43 @@ export function WeekView(props: Props) {
         madeIn: b.weekId === saved?.id ? 'この週の分' : `${formatDate(b.weekStart)}からの週の分`,
         chosen: chosen.has(b.id),
       }))
+  }
+
+  // 相手の古い版のアプリが料理だけを削除したときは、名前が分からないので出さない
+  const candidates = groupCandidates(saved, data.shopping).flatMap(({ dishId, items }) => {
+    const dish = dishById.get(dishId)
+    return dish ? { dishId, name: dish.name, kind: kindOf(dish), items } : []
+  })
+  /** その日に選べる候補。候補から入れた物は、押すと候補に戻る */
+  const candidateChoices = (date: string) => {
+    const onDay = meals.filter((m) => m.date === date)
+    const used = onDay
+      .filter((m) => m.fromCandidates)
+      .map(({ dishId }) => ({ dishId, name: dishById.get(dishId)?.name ?? '' }))
+    const left = (dishId: string) =>
+      candidates.find((c) => c.dishId === dishId)?.items.length ?? 0
+    return [
+      ...used.map((c) => ({ ...c, left: left(c.dishId), chosen: true })),
+      ...candidates
+        .filter((c) => !onDay.some((m) => m.dishId === c.dishId))
+        .map(({ dishId, name, items }) => ({ dishId, name, left: items.length, chosen: false })),
+    ].sort((a, b) => a.name.localeCompare(b.name, 'ja'))
+  }
+  const toggleCandidate = (date: string, dishId: string) => {
+    if (!saved) return
+    const meal = meals.find((m) => m.date === date && m.dishId === dishId)
+    const candidate = candidates.find((c) => c.dishId === dishId)?.items[0]
+    if (meal) void run(() => repository.returnToCandidates(saved.id, meal.id))
+    else if (candidate) void run(() => repository.useCandidate(saved.id, date, candidate))
+  }
+  const removeCandidates = (ids: string[]) => {
+    if (saved) void run(() => repository.removeCandidates(saved.id, ids))
+  }
+  /** 候補の画面で押すと、1回分を入れるか、残りを全部外す */
+  const toggleInCandidates = (dishId: string) => {
+    const items = candidates.find((c) => c.dishId === dishId)?.items
+    if (items) removeCandidates(items.map((c) => c.id))
+    else void run(() => repository.addCandidate(startDate, dishId, true))
   }
 
   const toggleDish = (date: string, dishId: string) =>
@@ -141,7 +181,7 @@ export function WeekView(props: Props) {
           この7日間から外れた料理が{hiddenCount}件あります。開始日を戻すと、また出てきます。
         </p>
       )}
-      {failure && !pickingDate && !pickingBatch && (
+      {failure && !pickingDate && !pickingBatch && !pickingCandidate && (
         <p className="error" role="alert">
           {failure}
         </p>
@@ -159,6 +199,17 @@ export function WeekView(props: Props) {
         onSetEaten={({ weekId, id }, eaten) =>
           void run(() => repository.setEaten(weekId, id, eaten))
         }
+      />
+
+      <CandidateSection
+        candidates={candidates}
+        finished={finished}
+        onPick={() => {
+          pin()
+          setPickingCandidate(true)
+        }}
+        onAdd={(dishId) => void run(() => repository.addCandidate(startDate, dishId))}
+        onRemove={(id) => removeCandidates([id])}
       />
 
       <ul className="days">
@@ -204,7 +255,10 @@ export function WeekView(props: Props) {
                 kind: dish ? kindOf(dish) : ('main' as const),
                 node: (
                   <>
-                    <span className="meal-name">{name}</span>
+                    <span className="meal-name">
+                      {name}
+                      {meal.fromCandidates && <span className="made-in">候補から</span>}
+                    </span>
                     {!finished && saved && (
                       <span className="stepper">
                         <button
@@ -221,8 +275,14 @@ export function WeekView(props: Props) {
                         <button
                           type="button"
                           className="remove"
-                          aria-label={`${name}を外す`}
-                          onClick={() => void run(() => repository.removeMeal(saved.id, meal.id))}
+                          aria-label={meal.fromCandidates ? `${name}を候補に戻す` : `${name}を外す`}
+                          onClick={() =>
+                            void run(() =>
+                              meal.fromCandidates
+                                ? repository.returnToCandidates(saved.id, meal.id)
+                                : repository.removeMeal(saved.id, meal.id),
+                            )
+                          }
                         >
                           ×
                         </button>
@@ -271,7 +331,12 @@ export function WeekView(props: Props) {
       {pickingDate && (
         <DishPicker
           title={`${formatDate(pickingDate)}の料理`}
-          dishes={data.dishes}
+          candidates={candidateChoices(pickingDate)}
+          onToggleCandidate={(dishId) => toggleCandidate(pickingDate, dishId)}
+          // 候補にある料理を下からも選ぶと、材料が二重になるので出さない
+          dishes={data.dishes.filter(
+            (d) => !candidateChoices(pickingDate).some((c) => c.dishId === d.id),
+          )}
           batches={batchChoices(pickingDate)}
           onToggleBatch={(batchId) => void toggleBatchMeal(pickingDate, batchId)}
           chosenIds={new Set(meals.filter((m) => m.date === pickingDate).map((m) => m.dishId))}
@@ -297,6 +362,21 @@ export function WeekView(props: Props) {
           onClose={() => {
             clearFailure()
             setPickingBatch(false)
+          }}
+        />
+      )}
+      {pickingCandidate && (
+        <DishPicker
+          title="今週の副菜・汁物"
+          dishes={data.dishes.filter((d) => kindOf(d) !== 'main')}
+          chosenIds={new Set(candidates.map((c) => c.dishId))}
+          failure={failure}
+          onToggle={toggleInCandidates}
+          leaving={leaving}
+          onAdd={() => void addDish(undefined, true)}
+          onClose={() => {
+            clearFailure()
+            setPickingCandidate(false)
           }}
         />
       )}

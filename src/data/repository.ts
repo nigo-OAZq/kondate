@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore'
 import { normalizeText } from '../domain/dishForm'
 import { newId } from '../domain/id'
+import { kindOf } from '../domain/kinds'
 import {
   EMPTY_SHOPPING,
   completeSectionOrder,
@@ -28,6 +29,7 @@ import {
 import type {
   AllData,
   Batch,
+  Candidate,
   Dish,
   DishDraft,
   ExtraItem,
@@ -46,6 +48,7 @@ import {
   addDays,
   batchMealsOf,
   batchesOf,
+  candidatesOf,
   dropServings,
   isFinished,
   localToday,
@@ -99,12 +102,14 @@ export interface CheckedRows {
   extraIds: string[]
 }
 
-/** 料理を入れる場所。date がなければ、作り置き枠 */
+/** 料理を入れる場所。date がなければ、作り置き枠か候補 */
 export interface MealSlot {
   /** まだ保存していない新しい週なら undefined */
   weekId?: string
   startDate: string
   date?: string
+  /** 作り置き枠ではなく、今週の副菜・汁物の候補に入れるか */
+  candidate?: boolean
 }
 
 /**
@@ -112,14 +117,24 @@ export interface MealSlot {
  */
 export interface Repository {
   load(): Promise<Data>
-  /** addTo があれば、献立か作り置き枠にも一緒に入れ、その週のIDを返す。片方だけ保存されることはない */
+  /** addTo があれば、献立か作り置き枠、候補にも一緒に入れ、その週のIDを返す。片方だけ保存されることはない */
   saveDish(draft: DishDraft, addTo?: MealSlot): Promise<string | void>
-  /** 今の週と先の週の献立と作り置き枠からも外す */
+  /** 今の週と先の週の献立と作り置き枠、候補からも外す */
   /** baseUpdatedAt は画面を開いたときの updatedAt。その後に相手が変えていたら、消さない */
   deleteDish(id: string, baseUpdatedAt?: string): Promise<void>
   /** 献立に料理を足す。その開始日の週がなければ作る。週のIDを返す */
   addMeal(startDate: string, date: string, dishId: string): Promise<string>
   removeMeal(weekId: string, mealId: string): Promise<void>
+  /**
+   * 今週の副菜・汁物の候補を1回分足す。その開始日の週がなければ作る。週のIDを返す。
+   * first なら、もう入っている料理は増やさない（続けて押しても1回分だけ）
+   */
+  addCandidate(startDate: string, dishId: string, first?: boolean): Promise<string>
+  removeCandidates(weekId: string, candidateIds: string[]): Promise<void>
+  /** 候補の1回分を日付に移す。相手が先に使っていたら、同じ料理の別の1回分を使う */
+  useCandidate(weekId: string, date: string, candidate: Candidate): Promise<void>
+  /** 候補から日付に入れた料理を、候補に戻す */
+  returnToCandidates(weekId: string, mealId: string): Promise<void>
   /** 作り置き枠に料理を足す。その開始日の週がなければ作る。週のIDを返す */
   addBatch(startDate: string, dishId: string): Promise<string>
   /** 献立に入れた分も一緒に外す */
@@ -744,7 +759,7 @@ export async function openRepository(
     const alive = new Set(
       weeks
         .filter((w) => !isFinished(w, today))
-        .flatMap((w) => [...w.meals, ...batchesOf(w)].map((m) => m.id)),
+        .flatMap((w) => [...w.meals, ...batchesOf(w), ...candidatesOf(w)].map((m) => m.id)),
     )
     const old = addDays(today, -KEEP_DAYS)
     const sources = { ...patch }
@@ -805,6 +820,20 @@ export async function openRepository(
       const updatedAt = new Date().toISOString()
       const batch: Batch = { id: newId(), dishId, eaten: false, updatedAt }
       return { ...week, batches: [...batches, batch] }
+    })
+  }
+
+  function putCandidate(
+    weeks: Map<string, Week>,
+    startDate: string,
+    dish: Dish,
+    first = false,
+  ) {
+    if (kindOf(dish) === 'main') throw new PlanError('候補に入れられるのは、副菜と汁物だけです')
+    return changeWeekFrom(weeks, startDate, (week) => {
+      const candidates = candidatesOf(week)
+      if (first && candidates.some((c) => c.dishId === dish.id)) return week
+      return { ...week, candidates: [...candidates, { id: newId(), dishId: dish.id }] }
     })
   }
 
@@ -877,7 +906,7 @@ export async function openRepository(
           return { id: newId(), ingredientId: ingredient.id, quantity: item.quantity }
         })
         const id = draft.id ?? newId()
-        dishes.set(id, {
+        const dish: Dish = {
           id,
           name: draft.name,
           kind: draft.kind ?? current?.kind,
@@ -885,11 +914,13 @@ export async function openRepository(
           items,
           createdAt: dishes.get(id)?.createdAt ?? now,
           updatedAt: now,
-        })
+        }
+        dishes.set(id, dish)
         if (!addTo) return
-        const { weekId, date } = addTo
+        const { weekId, date, candidate } = addTo
         // 入力している間に相手が開始日を変えていても、同じ週に入れる
         const { startDate } = weekId === undefined ? addTo : openWeek(weeks, weekId)
+        if (candidate) return putCandidate(weeks, startDate, dish)
         return date === undefined
           ? putBatch(weeks, startDate, id)
           : putMeal(weeks, startDate, date, id)
@@ -912,6 +943,7 @@ export async function openRepository(
             ...week,
             meals: week.meals.filter((m) => m.dishId !== id),
             batches: batchesOf(week).filter((b) => b.dishId !== id),
+            candidates: candidatesOf(week).filter((c) => c.dishId !== id),
             updatedAt: new Date().toISOString(),
           })
         }
@@ -931,6 +963,51 @@ export async function openRepository(
         ...week,
         meals: week.meals.filter((m) => m.id !== mealId),
       }))
+    },
+
+    addCandidate(startDate, dishId, first) {
+      return write(({ dishes, weeks }) => {
+        const dish = dishes.get(dishId)
+        if (!dish) throw new PlanError('この料理は削除されています')
+        return putCandidate(weeks, startDate, dish, first)
+      })
+    },
+
+    removeCandidates(weekId, candidateIds) {
+      return writeWeek(weekId, (week) => ({
+        ...week,
+        candidates: candidatesOf(week).filter((c) => !candidateIds.includes(c.id)),
+      }))
+    },
+
+    useCandidate(weekId, date, { id, dishId }) {
+      return writeWeek(weekId, (week) => {
+        checkDate(week.startDate, date)
+        // 同じ日に同じ料理は1つだけ
+        if (week.meals.some((m) => m.date === date && m.dishId === dishId)) return week
+        const candidates = candidatesOf(week)
+        const used =
+          candidates.find((c) => c.id === id) ?? candidates.find((c) => c.dishId === dishId)
+        if (!used) throw new PlanError('この候補は、もう残っていません')
+        return {
+          ...week,
+          candidates: candidates.filter((c) => c !== used),
+          meals: [...week.meals, { ...used, date, fromCandidates: true }],
+        }
+      })
+    },
+
+    returnToCandidates(weekId, mealId) {
+      return writeWeek(weekId, (week) => {
+        const meal = week.meals.find((m) => m.id === mealId)
+        if (!meal) return week
+        const { id, dishId } = meal
+        return {
+          ...week,
+          meals: week.meals.filter((m) => m !== meal),
+          candidates: [...candidatesOf(week), { id, dishId }],
+        }
+      })
     },
 
     addBatch(startDate, dishId) {

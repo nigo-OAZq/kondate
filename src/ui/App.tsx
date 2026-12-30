@@ -156,11 +156,12 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
         <SyncNotice {...repository.status()} />
         <DishForm
           dish={dish}
+          initialKind={addTo?.candidate ? 'side' : 'main'}
           ingredients={data.ingredients}
           planned={!!dish && isPlanned(dish.id, data.weeks, today)}
           note={
             addTo &&
-            `保存すると、${addTo.date ? `${formatDate(addTo.date)}の献立` : 'この週の作り置き'}にも入ります。`
+            `保存すると、${addTo.candidate ? '今週の副菜・汁物の候補' : addTo.date ? `${formatDate(addTo.date)}の献立` : 'この週の作り置き'}にも入ります。`
           }
           onRead={dish ? undefined : onRead}
           onSave={async (draft) => {

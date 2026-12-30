@@ -7,7 +7,7 @@ import { isValidDate } from './week'
 const APP = 'kondate'
 /**
  * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにし、
- * 6 で目安の重さ、7 で料理の区分を追加した。
+ * 6 で目安の重さ、7 で料理の区分と、副菜・汁物の候補を追加した。
  * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
  */
 const FORMAT = 7
@@ -185,7 +185,10 @@ function isWeek(week: Fields, dishes: Fields[], batchIds: Set<unknown>): boolean
         week.batchMeals,
         (m) => isFilled(m.id) && isDay(m.date) && batchIds.has(m.batchId),
       ) &&
-        isUnique(week.batchMeals, 'id')))
+        isUnique(week.batchMeals, 'id'))) &&
+    (week.candidates === undefined ||
+      (isListOf(week.candidates, (c) => isFilled(c.id) && known.has(c.dishId)) &&
+        isUnique([...week.candidates, ...week.meals], 'id')))
   )
 }
 

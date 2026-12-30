@@ -86,6 +86,29 @@ describe('チェックした物を削除', () => {
     repo = await open()
     expect(await list()).toEqual(['テスト塩 適量'])
   })
+  it('消した後で単位を変えても出ない。消したときに別の行で残っていた単位は出る', async () => {
+    const grams = { ...potatoes(1), quantity: { kind: 'number' as const, value: 200, unit: 'g' } }
+    await repo.saveDish({ id: small.id, name: '小', items: [potatoes(1), grams, salt] })
+    await repo.addMeal(START, START, small.id)
+    const { listed } = await read()
+    await repo.setChecked(listed.find((r) => r.measure?.unit === '個')!.parts, true)
+    await removeChecked()
+    expect(await list()).toEqual(['テスト芋 200g', 'テスト塩 適量'])
+    const { parts } = (await read()).listed.find((r) => r.name === 'テスト塩')!
+    await repo.setChecked(parts, true)
+    await removeChecked()
+    const spoon = { kind: 'number' as const, value: 2, unit: '大さじ' }
+    const bag = { kind: 'number' as const, value: 1, unit: '袋' }
+    await repo.saveDish({
+      id: small.id,
+      name: '小',
+      items: [{ ...grams, quantity: bag }, grams, { ...salt, quantity: spoon }],
+    })
+    expect(await list()).toEqual(['テスト芋 200g'])
+    // 後から足した献立の分は、変えた後の単位で出る
+    await repo.addMeal(START, MONDAY, small.id)
+    expect((await list()).sort()).toEqual(['テスト塩 大さじ2', 'テスト芋 1袋', 'テスト芋 400g'].sort())
+  })
   it('期間を絞って消しても、期間の外の献立の分は残る', async () => {
     await repo.addMeal(START, START, small.id)
     await repo.addMeal(START, MONDAY, large.id)

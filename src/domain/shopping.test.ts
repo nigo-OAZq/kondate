@@ -186,12 +186,12 @@ describe('チェックと、買って消した分', () => {
     expect(list(weeks, { sources: { [FIRST]: onion({ checked: 5 }) } })).toEqual(['玉ねぎ 2個✓'])
   })
   it('買って消した献立の分は、分量が増えても出ない。ほかの献立の分は出る', () => {
-    const sources = { [FIRST]: onion({ checked: 0.5, bought: 0.5, done: { at: '3', seen: '' } }) }
+    const sources = { [FIRST]: onion({ checked: 0.5, bought: 0.5, done: { at: '3', seen: '', others: [] } }) }
     expect(list(both, { sources })).toEqual(['玉ねぎ 2個'])
   })
   it('先に増えていたことを知らずに消したときは、増えた残りを出す。消した後に増えた分は出さない', () => {
     const weeks = [week(START, [['two']])]
-    const sources = { [FIRST]: onion({ checked: 0.5, bought: 0.5, done: { at: '3', seen: '1' } }) }
+    const sources = { [FIRST]: onion({ checked: 0.5, bought: 0.5, done: { at: '3', seen: '1', others: [] } }) }
     const edited = (updatedAt: string) => ({ dishes: [{ ...two, updatedAt }], sources })
     expect(list(weeks, edited('1'))).toEqual([])
     expect(list(weeks, edited('2'))).toEqual(['玉ねぎ 1.5個'])

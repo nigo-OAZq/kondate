@@ -213,6 +213,7 @@ describe('おかしなファイルは断る', () => {
     ['当時の記録が欠けている', (d) => delete d.weeks[0].snapshot.ingredients],
     ['買い物リストがない', (d) => delete d.shopping],
     ['チェックの量がおかしい', (d) => (firstMark(d).checked = 'x')],
+    ['印を付けた材料がおかしい', (d) => (firstSource(d).items.x = {})],
     ['家にある印がおかしい', (d) => (firstSource(d).home = { hしょうゆ: true })],
     ['手で足した物の名前がない', (d) => (d.shopping.extras[0].name = '')],
     ['常備品がない', (d) => delete d.staples],

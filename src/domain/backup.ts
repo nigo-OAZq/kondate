@@ -1,3 +1,4 @@
+import { itemKey } from './shopping'
 import { STAPLE_STATES } from './staples'
 import { SECTIONS, type AllData } from './types'
 import { isValidDate } from './week'
@@ -90,12 +91,25 @@ const isStaples = (v: unknown) =>
 const isMark = (v: unknown) =>
   isObject(v) &&
   [v.checked, v.bought].every((n) => n === undefined || isAmount(n)) &&
-  (v.done === undefined || (isObject(v.done) && isText(v.done.at) && isText(v.done.seen)))
+  (v.done === undefined || (isObject(v.done) && isText(v.done.at) &&
+      isText(v.done.seen) &&
+      Array.isArray(v.done.others) &&
+      v.done.others.every(isText)))
+
+const isItemKey = (key: string) => {
+  try {
+    const [name, unit] = JSON.parse(key.slice(1))
+    return key === itemKey(name, unit) && isFilled(name) && (unit === null || isText(unit))
+  } catch {
+    return false
+  }
+}
 
 const isSourceMarks = (v: unknown) =>
   isObject(v) &&
   isText(v.until) &&
   isObject(v.items) &&
+  Object.keys(v.items).every(isItemKey) &&
   Object.values(v.items).every(isMark) &&
   isObject(v.home) &&
   Object.values(v.home).every((h) => h === 'home' || h === 'buy')

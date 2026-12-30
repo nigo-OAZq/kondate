@@ -1094,7 +1094,7 @@ export async function openRepository(
               [part.key]: {
                 bought: checked,
                 // チェックした後に増えた分がまだ残っていれば、それは買う物として残す
-                ...(part.need - checked <= TINY && { done: { at, seen: part.seen } }),
+                ...(part.need - checked <= TINY && { done: { at, seen: part.seen, others: part.others } }),
               },
             },
           }

@@ -38,6 +38,8 @@ export interface Part {
   checked: boolean
   /** この量を計算した料理の updatedAt */
   seen: string
+  /** 同じ料理の、同じ名前で別の単位の材料。itemKey の値 */
+  others: string[]
 }
 
 /** 献立から計算した、買い物リストの1行。チェックした後に増えた分は、別の行になる */
@@ -57,6 +59,7 @@ export const EMPTY_SHOPPING: Shopping = { sources: {}, extras: [], bought: [] }
 
 // 材料名が「__」で始まると保存先の項目名に使えないので、前に文字を付ける
 export const itemKey = (name: string, unit: string | null) => `c${JSON.stringify([name, unit])}`
+const nameOf = (key: string): string => JSON.parse(key.slice(1))[0]
 export const homeKey = (name: string) => `h${name}`
 
 /** 今日の時点で効いている期間。終わりの日が過ぎたら undefined（全部）に戻る */
@@ -134,12 +137,23 @@ export function buildRows(
       const need = quantity.kind === 'number' ? before + quantity.value : 1
       needs.set(key, { ingredient, unit, need })
     }
+    /** この献立の、その名前の材料に付けた印。単位は問わない */
+    const units = (name: string) =>
+      Object.entries(marks?.items ?? {}).filter(([k]) => nameOf(k) === name)
     for (const [key, { ingredient, unit, need }] of needs) {
       const { name, section } = ingredient
       const mark = marks?.items[key]
-      const done = mark?.done
-      // 先に増えていたことを知らずに消した分は、増えた残りを出す
-      if (done && !(seen !== done.seen && seen < done.at)) continue
+      const same = [...needs].filter(([, n]) => n.ingredient === ingredient).map(([k]) => k)
+      const others = same.filter((k) => k !== key)
+      // 単位を変えても、買って消した材料なら出さない
+      const settled = units(name).some(
+        ([k, { done }]) =>
+          done &&
+          (k === key || !done.others.includes(key)) &&
+          // 先に料理が変わっていたことを知らずに消したときは、残りを出す
+          !(seen !== done.seen && seen < done.at),
+      )
+      if (settled) continue
       const bought = mark?.bought ?? 0
       const checked = Math.max(bought, mark?.checked ?? 0)
       const put = (rows: Map<string, ShoppingRow>, amount: number, isChecked: boolean) => {
@@ -155,7 +169,7 @@ export function buildRows(
         }
         if (row.measure) row.measure.amount += amount
         const { id: sourceId, until } = source
-        row.parts.push({ sourceId, until, key, need, amount, checked: isChecked, seen })
+        row.parts.push({ sourceId, until, key, need, amount, checked: isChecked, seen, others })
         rows.set(key, row)
       }
       const choice = marks?.home[homeKey(name)]

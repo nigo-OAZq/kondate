@@ -880,6 +880,7 @@ export async function openRepository(
         dishes.set(id, {
           id,
           name: draft.name,
+          kind: draft.kind ?? current?.kind,
           servings: KEPT_SERVINGS,
           items,
           createdAt: dishes.get(id)?.createdAt ?? now,

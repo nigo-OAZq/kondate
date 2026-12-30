@@ -52,11 +52,13 @@ describe('parseForm', () => {
   it('正しい入力を保存用の形にし、空の行は無視する', () => {
     const result = parseForm({
       name: ' カレー ',
+      kind: 'main',
       rows: [row({ name: ' 玉ねぎ　' }), row({ key: 'b', name: '', amount: '', unit: '' })],
     })
     expect(result.draft).toEqual({
       id: undefined,
       name: 'カレー',
+      kind: 'main',
       items: [
         { name: '玉ねぎ', section: 'produce', quantity: { kind: 'number', value: 1, unit: '個' } },
       ],
@@ -65,6 +67,7 @@ describe('parseForm', () => {
   it('料理名なし、材料名なし、数量なしをそれぞれ知らせる', () => {
     const { errors } = parseForm({
       name: '　',
+      kind: 'main',
       rows: [row({ key: 'a', name: '' }), row({ key: 'b', amount: '' })],
     })
     expect(errors?.name).toBeTruthy()

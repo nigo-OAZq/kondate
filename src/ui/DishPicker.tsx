@@ -1,3 +1,4 @@
+import { groupByKind } from '../domain/kinds'
 import type { Dish } from '../domain/types'
 import { Modal } from './Modal'
 
@@ -71,20 +72,25 @@ export function DishPicker({
       {dishes.length === 0 ? (
         <p className="empty">料理がありません。「料理を追加」から登録してください。</p>
       ) : (
-        <ul className="picker-list">
-          {dishes.map((dish) => (
-            <li key={dish.id}>
-              <label className="picker-item">
-                <input
-                  type="checkbox"
-                  checked={chosenIds.has(dish.id)}
-                  onChange={() => onToggle(dish.id)}
-                />
-                <span>{dish.name}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
+        groupByKind(dishes).map((group) => (
+          <section key={group.id} aria-label={group.label}>
+            <h3 className="picker-kind">{group.label}</h3>
+            <ul className="picker-list">
+              {group.dishes.map((dish) => (
+                <li key={dish.id}>
+                  <label className="picker-item">
+                    <input
+                      type="checkbox"
+                      checked={chosenIds.has(dish.id)}
+                      onChange={() => onToggle(dish.id)}
+                    />
+                    <span>{dish.name}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
       )}
     </Modal>
   )

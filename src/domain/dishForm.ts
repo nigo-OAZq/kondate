@@ -1,4 +1,4 @@
-import type { DishDraft, Ingredient, Quantity, SectionId } from './types'
+import type { DishDraft, DishKind, Ingredient, Quantity, SectionId } from './types'
 
 /** 前後の空白と、全角・半角の違いをそろえる。 */
 export function normalizeText(text: string): string {
@@ -20,6 +20,7 @@ export interface FormRow {
 
 export interface FormValues {
   name: string
+  kind: DishKind
   rows: FormRow[]
 }
 
@@ -82,7 +83,7 @@ export function parseForm(
   if (errors.name || Object.keys(errors.rows).length > 0) {
     return { draft: null, errors }
   }
-  return { draft: { id, name, items }, errors: null }
+  return { draft: { id, name, kind: values.kind, items }, errors: null }
 }
 
 /** 材料名を変える。すでにある材料なら、その売り場に合わせる。 */

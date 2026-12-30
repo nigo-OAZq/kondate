@@ -1,4 +1,5 @@
 import { formatQuantity } from '../domain/dishForm'
+import { groupByKind } from '../domain/kinds'
 import type { Dish, Ingredient } from '../domain/types'
 
 interface Props {
@@ -21,20 +22,25 @@ export function DishList({ dishes, ingredients, onAdd, onEdit }: Props) {
       {dishes.length === 0 ? (
         <p className="empty">まだ料理がありません。「料理を追加」から登録してください。</p>
       ) : (
-        <ul className="dishes">
-          {dishes.map((dish) => (
-            <li key={dish.id}>
-              <button type="button" className="dish" onClick={() => onEdit(dish)}>
-                <span className="dish-name">{dish.name}</span>
-                <span className="dish-items">
-                  {dish.items
-                    .map((i) => `${nameById.get(i.ingredientId) ?? ''} ${formatQuantity(i.quantity)}`)
-                    .join('、')}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        groupByKind(dishes).map((group) => (
+          <section key={group.id} className="dish-group">
+            <h2>{group.label}</h2>
+            <ul className="dishes">
+              {group.dishes.map((dish) => (
+                <li key={dish.id}>
+                  <button type="button" className="dish" onClick={() => onEdit(dish)}>
+                    <span className="dish-name">{dish.name}</span>
+                    <span className="dish-items">
+                      {dish.items
+                        .map((i) => `${nameById.get(i.ingredientId) ?? ''} ${formatQuantity(i.quantity)}`)
+                        .join('、')}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
       )}
     </main>
   )

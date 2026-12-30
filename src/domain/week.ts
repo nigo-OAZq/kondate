@@ -1,4 +1,5 @@
-import type { Batch, BatchMeal, Dish, Ingredient, Week } from './types'
+import { kindOf } from './kinds'
+import type { Batch, BatchMeal, Dish, DishKind, Ingredient, Week } from './types'
 
 /** 日付は 'YYYY-MM-DD' の文字列で扱う。文字列のまま前後を比べられる。 */
 export const DAYS_IN_WEEK = 7
@@ -146,6 +147,7 @@ export interface MadeBatch extends Batch {
   weekId: string
   weekStart: string
   name: string
+  kind: DishKind
 }
 
 /** 全部の週の作り置き。weeks は開始日順で、結果も古い順。料理名は作った週の内容から取る */
@@ -156,12 +158,16 @@ export function allBatches(
 ): MadeBatch[] {
   return weeks.flatMap((week) => {
     const { dishes } = materialsOfWeek(week, live, today)
-    return batchesOf(week).map((b) => ({
-      ...b,
-      weekId: week.id,
-      weekStart: week.startDate,
-      name: dishes.find((d) => d.id === b.dishId)?.name ?? '',
-    }))
+    return batchesOf(week).map((b) => {
+      const dish = dishes.find((d) => d.id === b.dishId)
+      return {
+        ...b,
+        weekId: week.id,
+        weekStart: week.startDate,
+        name: dish?.name ?? '',
+        kind: dish ? kindOf(dish) : 'main',
+      }
+    })
   })
 }
 

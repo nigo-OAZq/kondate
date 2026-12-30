@@ -1,3 +1,4 @@
+import { isDishKind } from './kinds'
 import { itemKey } from './shopping'
 import { STAPLE_STATES } from './staples'
 import { SECTIONS, type AllData } from './types'
@@ -6,10 +7,10 @@ import { isValidDate } from './week'
 const APP = 'kondate'
 /**
  * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにし、
- * 6 で目安の重さを追加した。
+ * 6 で目安の重さ、7 で料理の区分を追加した。
  * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
  */
-const FORMAT = 6
+const FORMAT = 7
 
 export interface Backup {
   app: typeof APP
@@ -69,6 +70,7 @@ function isMaterials(dishes: unknown, ingredients: unknown): boolean {
       (d) =>
         isFilled(d.id) &&
         isFilled(d.name) &&
+        (d.kind === undefined || isDishKind(d.kind)) &&
         isServings(d.servings) &&
         isText(d.createdAt) &&
         isText(d.updatedAt) &&
@@ -209,7 +211,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    ![1, 2, 3, 4, 5, FORMAT].includes(file.format as number) ||
+    ![1, 2, 3, 4, 5, 6, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||

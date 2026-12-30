@@ -12,7 +12,7 @@ const item = (patch: Partial<ReadRecipe['items'][number]> = {}) => ({
 })
 const rows = (servings: number | null, items: ReadRecipe['items'], known = [] as [string, 'tofu'][]) =>
   toRows(
-    { name: '', servings, items },
+    { name: '', kind: null, servings, items },
     known.map(([name, section]) => ({ id: name, name, section, updatedAt: '' })),
   ).map((r) => [r.name, r.amount, r.unit, r.section])
 
@@ -23,21 +23,24 @@ describe('読み取った返事を調べる', () => {
     expect(
       parse({
         name: ' 肉　じゃが ',
+        kind: 'main',
         servings: 4,
         items: [{ name: 'ﾊﾑ\n', amount: 1, unit: ' 枚', words: '', section: 'meat' }],
       }),
-    ).toEqual({ name: '肉 じゃが', servings: 4, items: [item({ name: 'ハム', amount: 1, unit: '枚', section: 'meat' })] })
+    ).toEqual({ name: '肉 じゃが', kind: 'main', servings: 4, items: [item({ name: 'ハム', amount: 1, unit: '枚', section: 'meat' })] })
     expect(parse({ name: 'あ'.repeat(99), items: [item()] })!.name).toHaveLength(50)
   })
   it('おかしな値は、書いていないものとして扱う', () => {
     expect(
       parse({
         name: 5,
+        kind: '主菜',
         servings: 0,
         items: [null, { name: '' }, { name: '塩', amount: -1, unit: 3, section: '知らない' }],
       }),
     ).toEqual({
       name: '',
+      kind: null,
       servings: null,
       items: [item({ name: '塩', amount: null, unit: '', section: 'other' })],
     })
@@ -77,7 +80,7 @@ describe('登録画面に入れる', () => {
   })
   it('入れたままの形で保存できる', () => {
     const items = [item(), item({ name: '塩', amount: null, words: '少々', section: 'pantry' })]
-    const values = { name: '新作', rows: toRows({ name: '', servings: 4, items }, []) }
+    const values = { name: '新作', kind: 'main' as const, rows: toRows({ name: '', kind: null, servings: 4, items }, []) }
     expect(parseForm(values).draft!.items.map((i) => i.quantity)).toEqual([
       { kind: 'number', value: 1, unit: '個' },
       { kind: 'text', text: '少々' },

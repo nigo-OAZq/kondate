@@ -1,10 +1,13 @@
 import { formatQuantity, normalizeText, type FormRow } from './dishForm'
 import { newId } from './id'
-import { SECTIONS, type Ingredient, type SectionId } from './types'
+import { isDishKind } from './kinds'
+import { SECTIONS, type DishKind, type Ingredient, type SectionId } from './types'
 
 /** スクショから読み取ったレシピ。書いてあるとおりの内容で、まだ計算していない */
 export interface ReadRecipe {
   name: string
+  /** 主菜、副菜、汁物の推測。分からなければ null */
+  kind: DishKind | null
   /** 何人分か。書いていなければ null */
   servings: number | null
   items: {
@@ -54,7 +57,12 @@ export function parseReadRecipe(text: string): ReadRecipe | undefined {
     }
   })
   if (items.length === 0) return undefined
-  return { name: toText(data.name, MAX_NAME), servings: toPositive(data.servings), items }
+  return {
+    name: toText(data.name, MAX_NAME),
+    kind: isDishKind(data.kind) ? data.kind : null,
+    servings: toPositive(data.servings),
+    items,
+  }
 }
 
 /** 登録画面に入れる行。2人分に計算し直し、登録済みの材料なら売り場を合わせる */

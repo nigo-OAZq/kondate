@@ -206,12 +206,28 @@ describe('目安の重さに対応する前のファイル', () => {
   })
 })
 
+describe('料理の区分に対応する前のファイル', () => {
+  it('読み込め、区分はないまま。新しいファイルでは区分も元に戻る', async () => {
+    await repo.saveDish({ name: '豚汁', kind: 'soup', items: [] })
+    const before = await repo.exportAll()
+    await repo.replaceAll(parseBackup(toBackupText(before)).data)
+    expect(await repo.exportAll()).toEqual(before)
+    expect(before.dishes.find((d) => d.name === '豚汁')).toMatchObject({ kind: 'soup' })
+
+    const file = JSON.parse(toBackupText(before))
+    file.format = 6
+    for (const d of file.data.dishes) delete d.kind
+    await repo.replaceAll(parseBackup(JSON.stringify(file)).data)
+    expect((await repo.load()).dishes.every((d) => d.kind === undefined)).toBe(true)
+  })
+})
+
 describe('おかしなファイルは断る', () => {
   it.each(['', '{', '[]', 'null', '{"app":"other"}'])('「%s」は別のファイル', (text) => {
     expect(() => parseBackup(text)).toThrow('このアプリで書き出したファイルではありません')
   })
   it('新しい版のファイルは、その旨を伝える', () => {
-    expect(() => parseBackup('{"app":"kondate","format":7}')).toThrow('新しい版')
+    expect(() => parseBackup('{"app":"kondate","format":8}')).toThrow('新しい版')
   })
 
   const firstSource = (d: any) => Object.values<any>(d.shopping.sources)[0]
@@ -220,6 +236,7 @@ describe('おかしなファイルは断る', () => {
     ['料理の一覧がない', (d) => delete d.dishes],
     ['料理のIDが重複', (d) => d.dishes.push(d.dishes[0])],
     ['人数が0', (d) => (d.dishes[0].servings = 0)],
+    ['知らない区分', (d) => (d.dishes[0].kind = 'x')],
     ['数量が文字', (d) => (d.dishes[0].items[0].quantity = { kind: 'number', value: '1', unit: '' })],
     ['材料が足りない', (d) => d.ingredients.pop()],
     ['知らない売り場', (d) => (d.ingredients[0].section = 'x')],

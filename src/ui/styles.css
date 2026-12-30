@@ -254,6 +254,14 @@ p {
   border-bottom-left-radius: var(--radius);
 }
 
+.dish-group h2 {
+  margin: 0 0 8px;
+}
+
+.dish-group + .dish-group {
+  margin-top: 24px;
+}
+
 .dish {
   display: block;
   width: 100%;
@@ -528,9 +536,19 @@ dialog p {
   border-bottom-left-radius: var(--radius);
 }
 
-.day:has(.today) .meal-name {
+/* 主菜を目立たせ、副菜と汁物は控えめに添える */
+.day .meal-name {
   font-size: 17px;
   font-weight: 600;
+}
+
+.day .minor .meal-name {
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.day:has(.today) .meal:not(.minor) .meal-name {
+  font-size: 19px;
 }
 
 .day .made-in {
@@ -900,6 +918,11 @@ main:has(.undo) {
   background: var(--soft);
 }
 
+.states.kinds input:checked + span {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .states label {
   position: relative;
   cursor: pointer;
@@ -1038,6 +1061,11 @@ main:has(.undo) {
   margin: 12px 0 4px;
   color: var(--muted);
   font-size: 14px;
+}
+
+.picker-kind {
+  margin: 16px 0 2px;
+  font-size: 16px;
 }
 
 .picker-item {

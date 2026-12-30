@@ -9,6 +9,7 @@ import {
   startDateProblem,
   weekDates,
 } from '../domain/week'
+import { kindOf, kindOrder } from '../domain/kinds'
 import { BatchSection } from './BatchSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { DishPicker } from './DishPicker'
@@ -165,6 +166,73 @@ export function WeekView(props: Props) {
           const dayMeals = meals.filter((m) => m.date === date)
           const dayBatches = batchMeals.filter((m) => m.date === date)
           const empty = dayMeals.length + dayBatches.length === 0
+          const rows = [
+            ...dayBatches.map((meal) => {
+              const { name = '', kind = 'main' as const } = madeById.get(meal.batchId) ?? {}
+              return {
+                key: meal.id,
+                kind,
+                node: (
+                  <>
+                    <span className="meal-name">
+                      {name}
+                      <span className="made-in">作り置き</span>
+                    </span>
+                    {!finished && saved && (
+                      <span className="stepper">
+                        <button
+                          type="button"
+                          className="remove"
+                          aria-label={`${formatDate(date)}から作り置きの${name}を外す`}
+                          onClick={() =>
+                            void run(() => repository.removeBatchMeal(saved.id, meal.id))
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </>
+                ),
+              }
+            }),
+            ...dayMeals.map((meal) => {
+              const dish = dishById.get(meal.dishId)
+              const name = dish?.name ?? ''
+              return {
+                key: meal.id,
+                kind: dish ? kindOf(dish) : ('main' as const),
+                node: (
+                  <>
+                    <span className="meal-name">{name}</span>
+                    {!finished && saved && (
+                      <span className="stepper">
+                        <button
+                          type="button"
+                          className="move"
+                          aria-label={`${formatDate(date)}の${name}の日を変える`}
+                          onClick={() => {
+                            pin()
+                            setMovingId(meal.id)
+                          }}
+                        >
+                          日を変える
+                        </button>
+                        <button
+                          type="button"
+                          className="remove"
+                          aria-label={`${name}を外す`}
+                          onClick={() => void run(() => repository.removeMeal(saved.id, meal.id))}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </>
+                ),
+              }
+            }),
+          ].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
           return (
             <li key={date} className="day" aria-label={formatDate(date)}>
               <div className="day-head">
@@ -188,62 +256,11 @@ export function WeekView(props: Props) {
               {finished && empty && <p className="hint">なし</p>}
               {!empty && (
                 <ul className="meals">
-                  {dayBatches.map((meal) => {
-                    const name = madeById.get(meal.batchId)?.name ?? ''
-                    return (
-                      <li key={meal.id} className="meal">
-                        <span className="meal-name">
-                          {name}
-                          <span className="made-in">作り置き</span>
-                        </span>
-                        {!finished && saved && (
-                          <span className="stepper">
-                            <button
-                              type="button"
-                              className="remove"
-                              aria-label={`${formatDate(date)}から作り置きの${name}を外す`}
-                              onClick={() =>
-                                void run(() => repository.removeBatchMeal(saved.id, meal.id))
-                              }
-                            >
-                              ×
-                            </button>
-                          </span>
-                        )}
-                      </li>
-                    )
-                  })}
-                  {dayMeals.map((meal) => {
-                    const name = dishById.get(meal.dishId)?.name ?? ''
-                    return (
-                      <li key={meal.id} className="meal">
-                        <span className="meal-name">{name}</span>
-                        {!finished && saved && (
-                          <span className="stepper">
-                            <button
-                              type="button"
-                              className="move"
-                              aria-label={`${formatDate(date)}の${name}の日を変える`}
-                              onClick={() => {
-                                pin()
-                                setMovingId(meal.id)
-                              }}
-                            >
-                              日を変える
-                            </button>
-                            <button
-                              type="button"
-                              className="remove"
-                              aria-label={`${name}を外す`}
-                              onClick={() => void run(() => repository.removeMeal(saved.id, meal.id))}
-                            >
-                              ×
-                            </button>
-                          </span>
-                        )}
-                      </li>
-                    )
-                  })}
+                  {rows.map(({ key, kind, node }) => (
+                    <li key={key} className={kind === 'main' ? 'meal' : 'meal minor'}>
+                      {node}
+                    </li>
+                  ))}
                 </ul>
               )}
             </li>

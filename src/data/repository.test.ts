@@ -90,6 +90,18 @@ describe('追加と編集', () => {
   })
 })
 
+describe('料理の区分', () => {
+  it('付けて保存でき、区分を渡さない保存では今のまま残る', async () => {
+    await repo.saveDish({ ...draft('豚汁', []), kind: 'soup' })
+    const { id } = (await findDish('豚汁'))!
+    await repo.saveDish(draft('豚汁改', [], id))
+    await reopen()
+    expect(await findDish('豚汁改')).toMatchObject({ kind: 'soup' })
+    await repo.saveDish({ ...draft('豚汁改', [], id), kind: 'main' })
+    expect(await findDish('豚汁改')).toMatchObject({ kind: 'main' })
+  })
+})
+
 describe('材料と売り場の共有', () => {
   it('同じ名前の材料は1つだけで、売り場の変更がほかの料理にも効く', async () => {
     const [before] = await findIngredient('豆腐')

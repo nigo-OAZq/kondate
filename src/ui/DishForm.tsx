@@ -17,6 +17,7 @@ import {
   type Ingredient,
   type SectionId,
 } from '../domain/types'
+import { DISH_KINDS, kindOf } from '../domain/kinds'
 import { ReadError, describeServings, toRows, type ReadRecipe } from '../domain/recipe'
 import { ConfirmDialog } from './ConfirmDialog'
 
@@ -47,10 +48,11 @@ const emptyRow = (): FormRow => ({
 })
 
 function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormValues {
-  if (!dish) return { name: '', rows: [emptyRow()] }
+  if (!dish) return { name: '', kind: 'main', rows: [emptyRow()] }
   const byId = new Map(ingredients.map((i) => [i.id, i]))
   return {
     name: dish.name,
+    kind: kindOf(dish),
     rows: dish.items.map((item) => {
       const ingredient = byId.get(item.ingredientId)
       const section = ingredient?.section ?? 'other'
@@ -93,7 +95,11 @@ export function DishForm({ dish, ingredients, planned, note, onRead, onSave, onD
     setReadFailure('')
     try {
       const recipe = await onRead(images)
-      setValues({ name: recipe.name, rows: toRows(recipe, ingredients) })
+      setValues((v) => ({
+        name: recipe.name,
+        kind: recipe.kind ?? v.kind,
+        rows: toRows(recipe, ingredients),
+      }))
       setErrors({ rows: {} })
       setFailure('')
       setReadNote(describeServings(recipe.servings))
@@ -186,7 +192,7 @@ export function DishForm({ dish, ingredients, planned, note, onRead, onSave, onD
             <p role="status" className={readNote ? 'done' : 'hint'}>
               {readNote
                 ? `${readNote}間違いがないか確かめてから、保存してください。`
-                : 'レシピの画像を5枚まで選べます。料理名と材料が、下の欄に入ります。'}
+                : 'レシピの画像を5枚まで選べます。料理名、区分、材料が、下の欄に入ります。'}
             </p>
             {readFailure && (
               <p className="error" role="alert">
@@ -221,6 +227,22 @@ export function DishForm({ dish, ingredients, planned, note, onRead, onSave, onD
             />
             {errors.name && <span className="error">{errors.name}</span>}
           </label>
+          <div className="field">
+            <span id="dish-kind">区分</span>
+            <div className="states kinds" role="radiogroup" aria-labelledby="dish-kind">
+              {DISH_KINDS.map(({ id, label }) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    name="dish-kind"
+                    checked={values.kind === id}
+                    onChange={() => setValues((v) => ({ ...v, kind: id }))}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
 
           <h2>材料</h2>
           <p className="hint">売り場は材料ごとに共通です。変えると、ほかの料理にも反映されます。</p>

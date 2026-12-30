@@ -31,9 +31,14 @@ export interface DishItem {
   quantity: Quantity
 }
 
+/** 主菜、副菜、汁物 */
+export type DishKind = 'main' | 'side' | 'soup'
+
 export interface Dish {
   id: string
   name: string
+  /** 区分に対応する前に保存した料理にはない。見るときは kindOf を通す */
+  kind?: DishKind
   /** 人数の設定があったころの名残。前の版のアプリのためだけに残し、使わない */
   servings?: number
   items: DishItem[]
@@ -188,6 +193,8 @@ export interface DishDraft {
   /** 新規のときは undefined */
   id?: string
   name: string
+  /** 省くと、今の区分のまま */
+  kind?: DishKind
   items: { name: string; section: SectionId; quantity: Quantity }[]
   /** 編集を始めたときの updatedAt。その後に相手が変えていたら、保存しない */
   baseUpdatedAt?: string

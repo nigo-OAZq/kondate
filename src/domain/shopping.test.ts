@@ -24,6 +24,7 @@ import {
   type Staple,
   type StapleState,
   type Week,
+  type Weight,
 } from './types'
 
 const START = '2026-12-27'
@@ -75,9 +76,10 @@ interface Options {
   period?: Period
   sources?: Shopping['sources']
   staples?: Staple[]
+  weights?: Weight[]
 }
-const build = (weeks: Week[], { dishes = [one, two], today = START, period, sources = {}, staples = [] }: Options = {}) =>
-  buildRows(sourcesOf(weeks, today, period), { dishes, ingredients }, { ...EMPTY_SHOPPING, sources }, staples)
+const build = (weeks: Week[], { dishes = [one, two], today = START, period, sources = {}, staples = [], weights = [] }: Options = {}) =>
+  buildRows(sourcesOf(weeks, today, period), { dishes, ingredients, weights }, { ...EMPTY_SHOPPING, sources }, staples)
 const show = (rows: ReturnType<typeof build>['listed']) =>
   rows.map((r) => `${r.name} ${formatLine(r)}${r.checked ? '✓' : ''}`)
 const list = (weeks: Week[], options?: Options) => show(build(weeks, options).listed)
@@ -117,6 +119,51 @@ describe('合算', () => {
   })
   it('四捨五入の境目でも誤差で切り捨てない', () => {
     expect(formatLine({ measure: { unit: 'g', amount: 1.005 } })).toBe('1.01g')
+  })
+})
+
+describe('目安の重さでの合算', () => {
+  const weights = [{ name: '玉ねぎ', unit: '個', grams: 200 }]
+  const grams = dish('grams', [['onion', num(100, 'g')]])
+  const dishes = [one, two, grams]
+  const all = (...ids: string[]) => [
+    week(START, ids.map((id, i): [string, string] => [id, `2026-12-${27 + i}`])),
+  ]
+
+  it('グラムを個数に直して合算し、全部の重さも出す', () => {
+    expect(list(all('one', 'grams'), { dishes, weights })).toEqual(['玉ねぎ 約1.5個（300g）'])
+    expect(list(all('grams', 'one'), { dishes, weights })).toEqual(['玉ねぎ 約1.5個（300g）'])
+    expect(list(all('grams'), { dishes, weights })).toEqual(['玉ねぎ 約0.5個（100g）'])
+  })
+  it('個数だけなら今までどおり。目安がなければ、グラムのまま別の行', () => {
+    expect(list(all('one', 'two'), { dishes, weights })).toEqual(['玉ねぎ 3個'])
+    expect(list(all('one', 'grams'), { dishes }).sort()).toEqual(['玉ねぎ 100g', '玉ねぎ 1個'].sort())
+  })
+  it('同じ料理に個数とグラムがあっても1行になる。「適量」は別の行のまま', () => {
+    const mixed = dish('mixed', [
+      ['onion', num(1, '玉')],
+      ['onion', num(0.1, 'kg')],
+      ['onion', text('少々')],
+    ])
+    expect(list(all('mixed'), { dishes: [mixed], weights })).toEqual([
+      '玉ねぎ 約1.5個（300g）',
+      '玉ねぎ 適量',
+    ])
+  })
+  it('チェックした後に増えた分は、個数に直して別の行に出る', () => {
+    const sources = { [FIRST]: onion({ checked: 1 }) }
+    expect(list(all('one', 'grams'), { dishes, weights, sources })).toEqual([
+      '玉ねぎ 1個✓',
+      '玉ねぎ 約0.5個（100g）',
+    ])
+  })
+  it('チェックは、目安を変えても消しても残る', () => {
+    const key = itemKey('玉ねぎ', 'g')
+    const options = { dishes, sources: { [FIRST]: mark({ [key]: { checked: 100 } }) } }
+    expect(list(all('grams'), { ...options, weights })).toEqual(['玉ねぎ 約0.5個（100g）✓'])
+    const heavier = [{ ...weights[0]!, grams: 300 }]
+    expect(list(all('grams'), { ...options, weights: heavier })).toEqual(['玉ねぎ 約0.33個（100g）✓'])
+    expect(list(all('grams'), options)).toEqual(['玉ねぎ 100g✓'])
   })
 })
 

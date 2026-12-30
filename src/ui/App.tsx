@@ -231,6 +231,7 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
           data={data}
           repository={repository}
           onLogOut={onLogOut}
+          onChanged={reload}
           onReplaced={() => {
             // 前のデータの週を選んだままにせず、開いた直後と同じ状態から始める
             latest.current.today = undefined

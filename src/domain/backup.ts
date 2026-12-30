@@ -5,10 +5,11 @@ import { isValidDate } from './week'
 
 const APP = 'kondate'
 /**
- * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにした。
+ * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにし、
+ * 6 で目安の重さを追加した。
  * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
  */
-const FORMAT = 5
+const FORMAT = 6
 
 export interface Backup {
   app: typeof APP
@@ -114,6 +115,10 @@ const isSourceMarks = (v: unknown) =>
   isObject(v.home) &&
   Object.values(v.home).every((h) => h === 'home' || h === 'buy')
 
+const isWeights = (v: unknown) =>
+  isListOf(v, (w) => isFilled(w.name) && isFilled(w.unit) && isAmount(w.grams)) &&
+  isUnique(v, 'name')
+
 const isShopping = (v: unknown) =>
   isObject(v) &&
   isObject(v.sources) &&
@@ -204,7 +209,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    ![1, 2, 3, 4, FORMAT].includes(file.format as number) ||
+    ![1, 2, 3, 4, 5, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||
@@ -213,7 +218,8 @@ export function parseBackup(text: string): Backup {
     !isListOf(data.settings, isSetting) ||
     !isUnique(data.settings, 'id') ||
     !(data.staples === undefined ? (file.format as number) < 3 : isStaples(data.staples)) ||
-    !(data.shopping === undefined ? (file.format as number) < 5 : isShopping(data.shopping))
+    !(data.shopping === undefined ? (file.format as number) < 5 : isShopping(data.shopping)) ||
+    !(data.weights === undefined ? (file.format as number) < 6 : isWeights(data.weights))
   ) {
     throw new BackupError('ファイルが壊れているため、読み込めません')
   }

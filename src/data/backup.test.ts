@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
+import { SEED_WEIGHTS } from './seed'
 import { EMPTY_SHOPPING } from '../domain/shopping'
 import type { AllData } from '../domain/types'
 import { addDays } from '../domain/week'
@@ -35,6 +36,7 @@ async function fill() {
   for (const name of ['玉ねぎ', 'じゃがいも']) await repo.setChecked((await row(name)).parts, true)
   await repo.removeChecked({ parts: (await row('玉ねぎ')).parts, stapleIds: [], extraIds: [] })
   await repo.moveSection('fish', -1)
+  await repo.saveWeight({ name: 'かぶ', unit: '個', grams: 90 })
   await repo.rememberWeek(id)
   const [spinach, wakame] = (await repo.load()).staples
   await repo.setStapleState(spinach!.id, 'low')
@@ -60,7 +62,7 @@ describe('書き出しと読み込み', () => {
     await otherCloud.close()
   })
   it('読み込む前にあったデータは残らない', async () => {
-    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [], staples: [], shopping: EMPTY_SHOPPING }
+    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [], staples: [], shopping: EMPTY_SHOPPING, weights: [] }
     await fill()
     await repo.replaceAll(parseBackup(toBackupText(empty)).data)
     expect(await repo.exportAll()).toEqual(empty)
@@ -121,7 +123,8 @@ describe('2人で共有する前に書き出したファイル', () => {
   it('買い物リストは空になり、相手にも同じ物が見える', async () => {
     const wife = await cloud.open(() => today, WIFE)
     await fill()
-    const { staples } = await repo.exportAll()
+    // 目安に対応する前のファイルなので、今の目安も残る
+    const { staples, weights } = await repo.exportAll()
     await repo.replaceAll(parseBackup(JSON.stringify(old)).data)
     // 常備品に対応する前のファイルなので、今の常備品は残る
     // 献立の人数は取り除かれ、今の週と先の週は登録した分量のままになる
@@ -131,7 +134,7 @@ describe('2人で共有する前に書き出したファイル', () => {
     }))
     await expect
       .poll(() => repo.exportAll())
-      .toEqual({ ...old.data, weeks, staples, shopping: EMPTY_SHOPPING })
+      .toEqual({ ...old.data, weeks, staples, shopping: EMPTY_SHOPPING, weights })
     await expect
       .poll(async () => {
         const { dishes, ingredients, weeks, shopping } = await wife.exportAll()
@@ -190,12 +193,25 @@ describe('2人で共有する前に書き出したファイル', () => {
   }, 20_000)
 })
 
+describe('目安の重さに対応する前のファイル', () => {
+  it('読み込め、目安は最初の値のまま。買い物リストも元に戻る', async () => {
+    await fill()
+    await repo.removeWeight('かぶ')
+    const before = await repo.exportAll()
+    const file = JSON.parse(toBackupText(before))
+    file.format = 5
+    delete file.data.weights
+    await repo.replaceAll(parseBackup(JSON.stringify(file)).data)
+    expect(await repo.exportAll()).toEqual({ ...before, weights: SEED_WEIGHTS })
+  })
+})
+
 describe('おかしなファイルは断る', () => {
   it.each(['', '{', '[]', 'null', '{"app":"other"}'])('「%s」は別のファイル', (text) => {
     expect(() => parseBackup(text)).toThrow('このアプリで書き出したファイルではありません')
   })
   it('新しい版のファイルは、その旨を伝える', () => {
-    expect(() => parseBackup('{"app":"kondate","format":6}')).toThrow('新しい版')
+    expect(() => parseBackup('{"app":"kondate","format":7}')).toThrow('新しい版')
   })
 
   const firstSource = (d: any) => Object.values<any>(d.shopping.sources)[0]
@@ -220,6 +236,9 @@ describe('おかしなファイルは断る', () => {
     ['常備品の状態がおかしい', (d) => (d.staples[0].state = 'x')],
     ['常備品のIDが重複', (d) => d.staples.push(d.staples[0])],
     ['買った常備品の戻す状態がおかしい', (d) => (d.shopping.bought[0].from = 'have')],
+    ['目安がない', (d) => delete d.weights],
+    ['目安の重さが0', (d) => (d.weights[0].grams = 0)],
+    ['目安の材料が重複', (d) => d.weights.push(d.weights[0])],
     ['知らない設定', (d) => (d.settings[0].id = 'x')],
   ]
   it.each(damages)('%s', async (_name, damage) => {

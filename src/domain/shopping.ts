@@ -8,7 +8,9 @@ import {
   type Shopping,
   type Staple,
   type Week,
+  type Weight,
 } from './types'
+import { convertUnit } from './weights'
 import { batchesOf, isFinished, weekDates, weekEnd } from './week'
 
 /** 材料をそろえる期間。片方だけでもよい */
@@ -33,7 +35,7 @@ export interface Part {
   key: string
   /** その献立で要る量の全部。「適量」なら1 */
   need: number
-  /** この行に出す量 */
+  /** この行に出す量。料理に登録した単位のまま */
   amount: number
   checked: boolean
   /** この量を計算した料理の updatedAt */
@@ -47,8 +49,8 @@ export interface ShoppingRow {
   key: string
   name: string
   section: SectionId
-  /** null は、数字のない「適量」の行 */
-  measure: { unit: string; amount: number } | null
+  /** null は、数字のない「適量」の行。grams は、グラムを個数に直した分があるときの、全部の重さ */
+  measure: { unit: string; amount: number; grams?: number } | null
   checked: boolean
   /** 同じ材料をチェックした後に、増えた分か */
   added: boolean
@@ -103,17 +105,23 @@ export const TINY = 1e-6
 
 /**
  * 献立の材料を、登録した分量のまま合算し、買う物と「家にある物」に分ける。
- * 足すのは名前と単位が両方同じものだけ。買って消した分は入れない。
+ * 足すのは名前と単位が両方同じものだけ。ただし、目安の重さがある材料は、グラムを個数に直して足す。
+ * 印は登録した単位のまま持つので、後で目安を変えても残る。買って消した分は入れない。
  * 同じ名前の常備品が「ある」なら、自動で「家にある物」に入れる。チェックした分は動かさない。
  */
 export function buildRows(
   sources: Source[],
-  { dishes, ingredients }: { dishes: Dish[]; ingredients: Ingredient[] },
+  {
+    dishes,
+    ingredients,
+    weights,
+  }: { dishes: Dish[]; ingredients: Ingredient[]; weights: Weight[] },
   shopping: Shopping,
   staples: Staple[],
 ): { listed: ShoppingRow[]; home: ShoppingRow[] } {
   const dishById = new Map(dishes.map((d) => [d.id, d]))
   const ingredientById = new Map(ingredients.map((i) => [i.id, i]))
+  const weightByName = new Map(weights.map((w) => [w.name, w]))
   const stocked = new Set(staples.filter((s) => !needsBuying(s)).map((s) => s.name))
   // 圏外で同じ名前が2つ登録されたときは、どちらかが足りなければ買う
   for (const s of staples) if (needsBuying(s)) stocked.delete(s.name)
@@ -158,19 +166,29 @@ export function buildRows(
       const checked = Math.max(bought, mark?.checked ?? 0)
       const put = (rows: Map<string, ShoppingRow>, amount: number, isChecked: boolean) => {
         if (amount <= TINY) return
-        const row = rows.get(key) ?? {
-          key,
+        const weight = weightByName.get(name)
+        const shown = unit === null ? null : convertUnit(unit, weight)
+        const rowKey = itemKey(name, shown && shown.unit)
+        const row = rows.get(rowKey) ?? {
+          key: rowKey,
           name,
           section,
-          measure: unit === null ? null : { unit, amount: 0 },
+          measure: shown && { unit: shown.unit, amount: 0 },
           checked: isChecked,
           added: false,
           parts: [],
         }
-        if (row.measure) row.measure.amount += amount
+        if (row.measure && shown) {
+          row.measure.amount += amount * shown.rate
+          // 1つでもグラムから直した分があれば、個数で入れた分も重さに直して一緒に出す
+          if (shown.fromGrams) row.measure.grams = 0
+          if (weight && row.measure.grams !== undefined) {
+            row.measure.grams = row.measure.amount * weight.grams
+          }
+        }
         const { id: sourceId, until } = source
         row.parts.push({ sourceId, until, key, need, amount, checked: isChecked, seen, others })
-        rows.set(key, row)
+        rows.set(rowKey, row)
       }
       const choice = marks?.home[homeKey(name)]
       const atHome = choice === 'home' || (choice !== 'buy' && stocked.has(name))
@@ -207,13 +225,15 @@ export const partsToSetAside = (pressed: ShoppingRow, listed: ShoppingRow[]): Pa
 /** 表示するときだけ、小数第2位までに四捨五入する */
 export function formatLine({ measure }: Pick<ShoppingRow, 'measure'>): string {
   if (!measure) return '適量'
+  const { amount, unit, grams } = measure
+  const count = formatAmount(amount, unit)
+  return grams === undefined ? count : `約${count}（${formatAmount(grams, 'g')}）`
+}
+
+function formatAmount(amount: number, unit: string): string {
   // 1.005 のような数が、計算の誤差で切り捨てられないようにしてから丸める
-  const rounded = Math.round(Number((measure.amount * 100).toPrecision(12))) / 100
-  return formatQuantity({
-    kind: 'number',
-    value: rounded === 0 ? 0.01 : rounded,
-    unit: measure.unit,
-  })
+  const rounded = Math.round(Number((amount * 100).toPrecision(12))) / 100
+  return formatQuantity({ kind: 'number', value: rounded === 0 ? 0.01 : rounded, unit })
 }
 
 /** 保存されている順番を、今ある売り場だけの過不足のない並びにする */

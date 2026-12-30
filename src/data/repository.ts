@@ -40,6 +40,7 @@ import type {
   Staple,
   StapleState,
   Week,
+  Weight,
 } from '../domain/types'
 import {
   addDays,
@@ -53,7 +54,7 @@ import {
   weekDates,
 } from '../domain/week'
 import { localLastWeek, type LastWeek } from './lastWeek'
-import { SEED_DISHES, SEED_SECTIONS } from './seed'
+import { SEED_DISHES, SEED_SECTIONS, SEED_WEIGHTS } from './seed'
 import {
   STAPLES_ID,
   fromStaplesDoc,
@@ -77,6 +78,7 @@ export interface Data {
   sectionOrder: SectionId[]
   staples: Staple[]
   shopping: Shopping
+  weights: Weight[]
   /** 最後に見ていた週。もう終わっていれば undefined */
   lastWeekId: string | undefined
 }
@@ -147,6 +149,9 @@ export interface Repository {
   /** 買い物リストで常備品を買ったことにする、または戻す。常備品の状態も一緒に変わる */
   setStapleBought(id: string, bought: boolean): Promise<void>
   moveSection(id: SectionId, step: -1 | 1): Promise<void>
+  /** 目安の重さを足す、または直す。base は編集を始めたときの内容 */
+  saveWeight(weight: Weight, base?: Weight): Promise<void>
+  removeWeight(name: string): Promise<void>
   /** 最後に見ていた週として覚える。終わった週なら何もしない */
   rememberWeek(weekId: string): Promise<void>
   exportAll(): Promise<AllData>
@@ -179,6 +184,8 @@ interface Catalog {
   ingredients: Ingredient[]
   weeks: WeekEntry[]
   sectionOrder?: { order: SectionId[]; updatedAt: string }
+  /** 目安の重さ。一度も変えていなければなく、最初の値を使う */
+  weights?: Weight[]
   /** 買い物リストの印の文書を、読み込みで置き換えたときの番号 */
   shoppingRev?: number
   /**
@@ -822,7 +829,7 @@ export async function openRepository(
 
   return {
     async load() {
-      const [{ dishes, ingredients, sectionOrder }, weeks, staples, marks] = await Promise.all([
+      const [{ dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS }, weeks, staples, marks] = await Promise.all([
         readCatalog(),
         readWeeks(),
         readStaples(),
@@ -838,6 +845,7 @@ export async function openRepository(
         sectionOrder: completeSectionOrder(sectionOrder?.order),
         staples,
         shopping: fromShoppingDoc(marks),
+        weights,
         lastWeekId: weeks.find((w) => w.id === lastId && !isFinished(w, today))?.id,
       }
     },
@@ -1185,6 +1193,29 @@ export async function openRepository(
       })
     },
 
+    saveWeight(weight, base) {
+      return transact(async (_tx, catalog) => {
+        const weights = catalog.weights ?? SEED_WEIGHTS
+        if (base && !weights.some((w) => w.name === base.name)) {
+          throw new PlanError('相手がこの目安を削除したか、名前を変えました。「やめる」で戻ってください')
+        }
+        if (weight.name !== base?.name && weights.some((w) => w.name === weight.name)) {
+          throw new PlanError(`「${weight.name}」の目安は、もう登録されています`)
+        }
+        const next = base
+          ? weights.map((w) => (w.name === base.name ? weight : w))
+          : [...weights, weight]
+        return { result: undefined, next: { ...catalog, weights: next } }
+      })
+    },
+
+    removeWeight(name) {
+      return transact(async (_tx, catalog) => {
+        const weights = (catalog.weights ?? SEED_WEIGHTS).filter((w) => w.name !== name)
+        return { result: undefined, next: { ...catalog, weights } }
+      })
+    },
+
     async rememberWeek(weekId) {
       const week = (await readWeeks()).find((w) => w.id === weekId)
       if (week && !isFinished(week, getToday())) {
@@ -1193,7 +1224,7 @@ export async function openRepository(
     },
 
     async exportAll() {
-      const [{ dishes, ingredients, sectionOrder }, weeks, staples, marks] = await Promise.all([
+      const [{ dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS }, weeks, staples, marks] = await Promise.all([
         readCatalog(),
         readWeeks(),
         readStaples(),
@@ -1204,10 +1235,10 @@ export async function openRepository(
       if (sectionOrder) settings.push({ id: 'sectionOrder', ...sectionOrder })
       if (last) settings.push({ id: 'lastWeek', ...last })
       const shopping = fromShoppingDoc(marks)
-      return { dishes, ingredients, weeks, settings, staples, shopping }
+      return { dishes, ingredients, weeks, settings, staples, shopping, weights }
     },
 
-    async replaceAll({ dishes, ingredients, weeks, settings, staples, shopping }) {
+    async replaceAll({ dishes, ingredients, weeks, settings, staples, shopping, weights }) {
       const order = settings.find((s) => s.id === 'sectionOrder')
       const last = settings.find((s) => s.id === 'lastWeek')
       const now = new Date().toISOString()
@@ -1225,6 +1256,9 @@ export async function openRepository(
           weeks: weeks.map((week) => entryOf(week, rev)),
           shoppingRev: rev,
         }
+        // 目安に対応する前のファイルなら、今の目安をそのまま残す
+        const current = weights ?? old.weights
+        if (current) next.weights = current
         if (order) next.sectionOrder = { order: order.order, updatedAt: order.updatedAt }
         return { result: undefined, next }
       })

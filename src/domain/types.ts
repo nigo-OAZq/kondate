@@ -160,6 +160,15 @@ export type Setting =
   /** 最後に見ていた週 */
   | { id: 'lastWeek'; weekId: string; updatedAt: string }
 
+/** 材料1つのだいたいの重さ。グラムを個数に直して買うために使う。材料名ごとに1つ */
+export interface Weight {
+  name: string
+  /** 「個」「本」など */
+  unit: string
+  /** 1つあたりのグラム */
+  grams: number
+}
+
 /** 保存している全データ。書き出しと読み込みで使う */
 export interface AllData {
   dishes: Dish[]
@@ -170,6 +179,8 @@ export interface AllData {
   staples?: Staple[]
   /** 買い物リストを1つにする前に書き出したファイルにはない */
   shopping?: Shopping
+  /** 目安の重さに対応する前に書き出したファイルにはない */
+  weights?: Weight[]
 }
 
 /** 保存前の料理。材料はIDではなく名前で持つ。 */

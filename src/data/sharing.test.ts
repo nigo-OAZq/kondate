@@ -161,6 +161,28 @@ describe('2人で同じデータを使う', () => {
     const { ingredients } = await husband.load()
     expect(ingredients.find((i) => i.name === '豆腐')!.section).toBe('other')
   })
+  it('目安の重さは2人で共有し、同時に変えても両方残る。同じ材料は1つだけ', async () => {
+    const [onion, carrot] = [
+      { name: '玉ねぎ', unit: '個', grams: 200 },
+      { name: 'にんじん', unit: '本', grams: 150 },
+    ]
+    await Promise.all([
+      husband.saveWeight({ ...onion, grams: 250 }, onion),
+      wife.saveWeight({ name: 'かぶ', unit: '個', grams: 90 }),
+      wife.removeWeight(carrot.name),
+    ])
+    for (const repo of [husband, wife]) {
+      await eventually(async () => {
+        const { weights } = await repo.load()
+        expect(weights).toHaveLength(10)
+        expect(weights[0]).toEqual({ ...onion, grams: 250 })
+        expect(weights.map((w) => w.name)).not.toContain('にんじん')
+        expect(weights.at(-1)!.name).toBe('かぶ')
+      })
+    }
+    await expect(husband.saveWeight(onion)).rejects.toThrow('もう登録')
+    await expect(husband.saveWeight({ ...carrot, name: '玉ねぎ' }, carrot)).rejects.toThrow('削除')
+  })
   it('最後に見ていた週は、相手に伝わらない', async () => {
     const curry = await dish(husband, 'カレーライス')
     const id = await husband.addMeal(START, START, curry.id)

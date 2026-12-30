@@ -1,4 +1,4 @@
-import type { SectionId } from '../domain/types'
+import type { SectionId, Weight } from '../domain/types'
 
 /** 最初から入れておく材料と、その売り場 */
 export const SEED_SECTIONS: Record<string, SectionId> = {
@@ -42,6 +42,20 @@ export const SEED_SECTIONS: Record<string, SectionId> = {
   マヨネーズ: 'pantry',
   ごま油: 'pantry',
 }
+
+/** 最初から入れておく、野菜のだいたいの重さ */
+export const SEED_WEIGHTS: Weight[] = [
+  { name: '玉ねぎ', unit: '個', grams: 200 },
+  { name: 'じゃがいも', unit: '個', grams: 150 },
+  { name: 'にんじん', unit: '本', grams: 150 },
+  { name: '長ねぎ', unit: '本', grams: 100 },
+  { name: 'きゅうり', unit: '本', grams: 100 },
+  { name: 'キャベツ', unit: '個', grams: 1000 },
+  { name: '大根', unit: '本', grams: 1000 },
+  { name: 'なす', unit: '本', grams: 80 },
+  { name: 'ピーマン', unit: '個', grams: 35 },
+  { name: 'トマト', unit: '個', grams: 150 },
+]
 
 /** 最初から入れておく常備品 */
 export const SEED_STAPLES: { name: string; section: SectionId }[] = [

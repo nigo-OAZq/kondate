@@ -672,6 +672,34 @@ dialog p {
   margin-bottom: 0;
 }
 
+/* 材料の目安の一覧 */
+.weights {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weights li + li {
+  border-top: 1px dashed var(--line);
+}
+
+.weights button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  margin: 0;
+  padding: 8px 0;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.weights .shop-name {
+  font-weight: 600;
+}
+
 /* 期間の説明と、絞り込みのボタン */
 .shop-tools {
   display: flex;

@@ -14,3 +14,18 @@ export function isLink(text: unknown): text is string {
     return false
   }
 }
+
+/** YouTubeの動画のリンクなら、Geminiに渡せる形にそろえる。共有の印などの余分な物は除く。違えば undefined */
+export function youtubeVideo(text: string): string | undefined {
+  const link = text.trim()
+  if (!isLink(link)) return undefined
+  const { hostname, pathname, searchParams } = new URL(link)
+  const host = hostname.replace(/^(www|m|music)\./, '')
+  const [, first, second] = pathname.split('/')
+  let id: string | null | undefined
+  if (host === 'youtu.be') id = first
+  else if (host !== 'youtube.com') return undefined
+  else if (first === 'watch') id = searchParams.get('v')
+  else if (first === 'shorts' || first === 'live') id = second
+  return id && /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : undefined
+}

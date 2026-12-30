@@ -15,7 +15,7 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
 } from 'firebase/firestore'
-import type { ReadRecipe } from '../domain/recipe'
+import type { ReadRecipe, RecipeSource } from '../domain/recipe'
 import { firebaseConfig, recaptchaSiteKey } from './firebaseConfig'
 import { localLastWeek } from './lastWeek'
 import { localPeriod } from './shoppingPeriod'
@@ -38,7 +38,7 @@ export interface Session {
   clearCopy(): Promise<void>
   open(uid: string, onLost: () => void): Promise<Repository>
   /** スクショからレシピを読み取る。できない理由は ReadError で伝える */
-  readRecipe(images: File[]): Promise<ReadRecipe>
+  readRecipe(source: RecipeSource): Promise<ReadRecipe>
 }
 
 const LAST_USER = 'kondate-user'
@@ -137,10 +137,10 @@ export function startSession(): Session {
       localStorage.setItem(LAST_USER, uid)
       return openRepository(db, { onLost })
     },
-    async readRecipe(images) {
+    async readRecipe(source) {
       // 普段は使わない大きな部品なので、使うときに読み込む
       const { readRecipe } = await import('./recipeReader')
-      return readRecipe(app, emulator ? undefined : recaptchaSiteKey, images)
+      return readRecipe(app, emulator ? undefined : recaptchaSiteKey, source)
     },
   }
 }

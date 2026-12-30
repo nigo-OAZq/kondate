@@ -3,7 +3,10 @@ import { newId } from './id'
 import { isDishKind } from './kinds'
 import { SECTIONS, type DishKind, type Ingredient, type SectionId } from './types'
 
-/** スクショから読み取ったレシピ。書いてあるとおりの内容で、まだ計算していない */
+/** 読み取る元。スクショか、youtubeVideo でそろえたYouTubeのリンク */
+export type RecipeSource = { images: File[] } | { video: string }
+
+/** スクショか動画から読み取ったレシピ。書いてあるとおりの内容で、まだ計算していない */
 export interface ReadRecipe {
   name: string
   /** 主菜、副菜、汁物の推測。分からなければ null */

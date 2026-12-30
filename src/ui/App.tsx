@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Data, MealSlot, Repository } from '../data/repository'
-import type { ReadRecipe } from '../domain/recipe'
+import type { ReadRecipe, RecipeSource } from '../domain/recipe'
 import type { Dish } from '../domain/types'
 import { formatDate, hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
@@ -36,7 +36,7 @@ interface Props {
   repository: Promise<Repository>
   onLogOut(): Promise<void>
   /** スクショからレシピを読み取る */
-  onRead(images: File[]): Promise<ReadRecipe>
+  onRead(source: RecipeSource): Promise<ReadRecipe>
 }
 
 export function App({ repository: opening, onLogOut, onRead }: Props) {

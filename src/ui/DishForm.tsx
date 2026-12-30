@@ -19,7 +19,8 @@ import {
   type SectionId,
 } from '../domain/types'
 import { DISH_KINDS, kindOf } from '../domain/kinds'
-import { ReadError, describeServings, toRows, type ReadRecipe } from '../domain/recipe'
+import { youtubeVideo } from '../domain/link'
+import { ReadError, describeServings, toRows, type ReadRecipe, type RecipeSource } from '../domain/recipe'
 import { ConfirmDialog } from './ConfirmDialog'
 
 const UNITS = ['個', '本', '枚', 'g', 'ml', '大さじ', '小さじ', '丁', '束', '袋', 'パック', '切れ', 'かけ', '玉', '箱', '缶']
@@ -34,8 +35,8 @@ interface Props {
   planned: boolean
   /** 見出しの下に出す案内 */
   note?: string
-  /** スクショからレシピを読み取る。新しい料理のときだけ渡す */
-  onRead?: (images: File[]) => Promise<ReadRecipe>
+  /** スクショか動画からレシピを読み取る。新しい料理のときだけ渡す */
+  onRead?: (source: RecipeSource) => Promise<ReadRecipe>
   onSave(draft: DishDraft): Promise<void>
   onDelete?: () => Promise<void>
   onCancel(): void
@@ -103,17 +104,19 @@ export function DishForm({
   // 読み取っている間に「やめる」を押せるように、保存中とは分ける
   const [reading, setReading] = useState(false)
   const [readNote, setReadNote] = useState('')
-  const [readFailure, setReadFailure] = useState('')
-  /** 今の入力を置き換えてよいか、確かめている画像 */
-  const [replacing, setReplacing] = useState<File[]>()
+  /** 読み取れなかった理由。押したボタンのそばに出す */
+  const [readFailure, setReadFailure] = useState<{ isVideo: boolean; reason: string }>()
+  const importSection = useRef<HTMLElement>(null)
+  /** 今の入力を置き換えてよいか、確かめている読み取り元 */
+  const [replacing, setReplacing] = useState<RecipeSource>()
 
-  const read = async (images: File[]) => {
+  const read = async (source: RecipeSource) => {
     if (!onRead) return
     setReading(true)
     setReadNote('')
-    setReadFailure('')
+    setReadFailure(undefined)
     try {
-      const recipe = await onRead(images)
+      const recipe = await onRead(source)
       setValues((v) => ({
         ...v,
         name: recipe.name,
@@ -123,19 +126,28 @@ export function DishForm({
       setErrors({ rows: {} })
       setFailure('')
       setReadNote(describeServings(recipe.servings))
+      // 動画のボタンは画面の下にあるので、入った内容が見える所まで戻す
+      if ('video' in source) importSection.current?.scrollIntoView()
     } catch (error) {
       console.error(error)
-      setReadFailure(
+      const reason =
         error instanceof ReadError
           ? `${error.message}。`
-          : '読み取れませんでした。電波のある所で、もう一度試してください。',
-      )
+          : '読み取れませんでした。電波のある所で、もう一度試してください。'
+      setReadFailure({ isVideo: 'video' in source, reason })
     } finally {
       setReading(false)
     }
   }
   const isBlank =
     values.name.trim() === '' && values.rows.every((r) => `${r.name}${r.amount}${r.unit}`.trim() === '')
+
+  /** 入力があれば、置き換えてよいか確かめてから読み取る */
+  const startReading = (source: RecipeSource) => {
+    if (isBlank) void read(source)
+    else setReplacing(source)
+  }
+  const video = onRead && youtubeVideo(values.url)
 
   const setRows = (update: (rows: FormRow[]) => FormRow[]) =>
     setValues((v) => ({ ...v, rows: update(v.rows) }))
@@ -191,7 +203,7 @@ export function DishForm({
         {note && <p className="hint">{note}</p>}
 
         {onRead && (
-          <section className="import" aria-label="スクショから読み取る">
+          <section ref={importSection} className="import" aria-label="スクショから読み取る">
             <label className="import-button">
               {reading ? '読み取っています…' : 'スクショから読み取る'}
               <input
@@ -203,24 +215,22 @@ export function DishForm({
                   const images = [...(e.target.files ?? [])]
                   // 同じ画像を選び直しても、もう一度読み取れるようにする
                   e.target.value = ''
-                  if (images.length === 0) return
-                  if (isBlank) void read(images)
-                  else setReplacing(images)
+                  if (images.length > 0) startReading({ images })
                 }}
               />
             </label>
             <p role="status" className={readNote ? 'done' : 'hint'}>
               {readNote
                 ? `${readNote}間違いがないか確かめてから、保存してください。`
-                : 'レシピの画像を5枚まで選べます。料理名、区分、材料が、下の欄に入ります。'}
+                : 'レシピの画像を5枚まで選べます。料理名、区分、材料が、下の欄に入ります。YouTubeは、下のリンクの欄に貼ると動画からも読み取れます。'}
             </p>
-            {readFailure && (
+            {readFailure && !readFailure.isVideo && (
               <p className="error" role="alert">
-                {readFailure}
+                {readFailure.reason}
               </p>
             )}
             <p className="fine-print">
-              画像は読み取りのためにGoogleへ送られ、製品の改善に使われることがあります。個人的な内容が写った画像は選ばないでください。reCAPTCHAで保護されており、Googleの
+              画像や動画のリンクは、読み取りのためにGoogleへ送られ、製品の改善に使われることがあります。個人的な内容が写った画像は選ばないでください。reCAPTCHAで保護されており、Googleの
               <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">
                 プライバシーポリシー
               </a>
@@ -372,6 +382,19 @@ export function DishForm({
             />
             {errors.url && <span className="error">{errors.url}</span>}
           </label>
+          {video && (
+            <div className="import">
+              <button type="button" disabled={reading || saving} onClick={() => startReading({ video })}>
+                {reading ? '読み取っています…' : '動画から読み取る'}
+              </button>
+              <p className="hint">公開されている動画だけ読み取れます。説明欄にしかない分量は「適量」になります。</p>
+              {readFailure?.isVideo && (
+                <p className="error" role="alert">
+                  {readFailure.reason}
+                </p>
+              )}
+            </div>
+          )}
           <label className="field">
             <span>メモ（なくてもよい）</span>
             <textarea

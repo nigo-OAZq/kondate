@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { LogInError } from '../data/session'
+import { Icon } from './Icon'
 
 interface Props {
   expired: boolean
@@ -37,12 +38,16 @@ export function LogInView({ expired, onLogIn }: Props) {
   return (
     <main>
       <form
+        className="log-in"
         noValidate
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
         }}
       >
+        <div className="log-in-mark">
+          <Icon name="dishes" filled />
+        </div>
         <header className="bar">
           <h1>献立と買い物</h1>
         </header>

@@ -4,6 +4,7 @@ import type { Dish } from '../domain/types'
 import { hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
+import { Icon } from './Icon'
 import { SettingsView } from './SettingsView'
 import { StaplesView } from './StaplesView'
 import { SyncNotice } from './SyncNotice'
@@ -224,6 +225,7 @@ export function App({ repository: opening, onLogOut }: Props) {
             aria-current={view.name === tab.name ? 'page' : undefined}
             onClick={() => show({ name: tab.name })}
           >
+            <Icon name={tab.name} filled={view.name === tab.name} />
             {tab.label}
           </button>
         ))}

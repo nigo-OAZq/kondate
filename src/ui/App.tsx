@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Data, Repository } from '../data/repository'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Data, MealSlot, Repository } from '../data/repository'
 import type { Dish } from '../domain/types'
-import { hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/week'
+import { formatDate, hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
 import { Icon } from './Icon'
@@ -14,12 +14,14 @@ import { isIosBrowser } from './device'
 import type { Selection, WeekScreenProps } from './useSelectedWeek'
 
 type View =
-  | { name: 'week' }
+  /** scrollY は、料理の登録から戻ったときの位置 */
+  | { name: 'week'; scrollY?: number }
   | { name: 'shopping' }
   | { name: 'staples' }
   | { name: 'dishes' }
   | { name: 'settings' }
-  | { name: 'form'; dish?: Dish }
+  /** addTo は、献立から開いたときに、保存した料理を入れる場所 */
+  | { name: 'form'; dish?: Dish; addTo?: MealSlot; back: View }
 
 const TABS = [
   { name: 'week', label: '献立' },
@@ -116,10 +118,9 @@ export function App({ repository: opening, onLogOut }: Props) {
     }
   }, [reload])
 
-  const show = (next: View) => {
-    setView(next)
-    window.scrollTo(0, 0)
-  }
+  useLayoutEffect(() => {
+    window.scrollTo(0, (view.name === 'week' && view.scrollY) || 0)
+  }, [view])
 
   if (loadFailed) {
     return (
@@ -139,8 +140,14 @@ export function App({ repository: opening, onLogOut }: Props) {
   }
   const { repository, data, today } = state
 
+  const selectWeek = (next: Selection) => {
+    select(next)
+    // 覚えられなくても操作は続けられるので、画面には出さない
+    if (next.kind === 'week') repository.rememberWeek(next.id).catch(console.error)
+  }
+
   if (view.name === 'form') {
-    const { dish } = view
+    const { dish, addTo, back } = view
     return (
       <>
         <SyncNotice {...repository.status()} />
@@ -148,20 +155,25 @@ export function App({ repository: opening, onLogOut }: Props) {
           dish={dish}
           ingredients={data.ingredients}
           planned={!!dish && isPlanned(dish.id, data.weeks, today)}
+          note={
+            addTo &&
+            `保存すると、${addTo.date ? `${formatDate(addTo.date)}の献立` : 'この週の作り置き'}にも入ります。`
+          }
           onSave={async (draft) => {
-            await repository.saveDish(draft)
+            const weekId = await repository.saveDish(draft, addTo)
             await reload()
-            show({ name: 'dishes' })
+            if (weekId) selectWeek({ kind: 'week', id: weekId })
+            setView(back)
           }}
           onDelete={
             dish &&
             (async () => {
               await repository.deleteDish(dish.id, dish.updatedAt)
               await reload()
-              show({ name: 'dishes' })
+              setView(back)
             })
           }
-          onCancel={() => show({ name: 'dishes' })}
+          onCancel={() => setView(back)}
         />
       </>
     )
@@ -172,11 +184,7 @@ export function App({ repository: opening, onLogOut }: Props) {
     today,
     repository,
     selection,
-    onSelect: (next) => {
-      select(next)
-      // 覚えられなくても操作は続けられるので、画面には出さない
-      if (next.kind === 'week') repository.rememberWeek(next.id).catch(console.error)
-    },
+    onSelect: selectWeek,
     onChanged: reload,
   }
 
@@ -186,12 +194,20 @@ export function App({ repository: opening, onLogOut }: Props) {
       {iosBrowser && view.name !== 'settings' && (
         <p className="banner">
           ホーム画面に追加して使ってください。
-          <button type="button" onClick={() => show({ name: 'settings' })}>
+          <button type="button" onClick={() => setView({ name: 'settings' })}>
             やり方
           </button>
         </p>
       )}
-      {view.name === 'week' && <WeekView key={advanced} {...weekProps} />}
+      {view.name === 'week' && (
+        <WeekView
+          key={advanced}
+          {...weekProps}
+          onAddDish={(addTo) =>
+            setView({ name: 'form', addTo, back: { name: 'week', scrollY: window.scrollY } })
+          }
+        />
+      )}
       {view.name === 'shopping' && <ShoppingView key={advanced} {...weekProps} />}
       {view.name === 'staples' && (
         <StaplesView data={data} repository={repository} onChanged={reload} />
@@ -200,8 +216,8 @@ export function App({ repository: opening, onLogOut }: Props) {
         <DishList
           dishes={data.dishes}
           ingredients={data.ingredients}
-          onAdd={() => show({ name: 'form' })}
-          onEdit={(dish) => show({ name: 'form', dish })}
+          onAdd={() => setView({ name: 'form', back: { name: 'dishes' } })}
+          onEdit={(dish) => setView({ name: 'form', dish, back: { name: 'dishes' } })}
         />
       )}
       {view.name === 'settings' && (
@@ -223,7 +239,7 @@ export function App({ repository: opening, onLogOut }: Props) {
             key={tab.name}
             type="button"
             aria-current={view.name === tab.name ? 'page' : undefined}
-            onClick={() => show({ name: tab.name })}
+            onClick={() => setView({ name: tab.name } as View)}
           >
             <Icon name={tab.name} filled={view.name === tab.name} />
             {tab.label}

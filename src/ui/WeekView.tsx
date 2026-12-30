@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import type { MealSlot } from '../data/repository'
 import {
   allBatches,
   batchMealsOf,
@@ -15,11 +16,36 @@ import { StartDateDialog } from './StartDateDialog'
 import { WeekNav } from './WeekNav'
 import { useSelectedWeek, type WeekScreenProps } from './useSelectedWeek'
 
-export function WeekView(props: WeekScreenProps) {
+interface Props extends WeekScreenProps {
+  /** 新しい料理を登録する画面を開く。保存すると slot に入る */
+  onAddDish(slot: MealSlot): void
+}
+
+export function WeekView(props: Props) {
   const { data, today, repository } = props
   const { weeks } = data
   const week = useSelectedWeek(props)
-  const { saved, startDate, finished, failure, clearFailure, select, pin, run } = week
+  const { saved, startDate, finished, failure, clearFailure, select, pin } = week
+  // 送っている途中の変更。全部終わって1つでも失敗していれば false になる
+  const sending = useRef<Promise<boolean>>(undefined)
+  const [leaving, setLeaving] = useState(false)
+  const run = (action: () => Promise<string | void>) => {
+    const done = Promise.all([sending.current ?? true, week.run(action)]).then((all) =>
+      all.every(Boolean),
+    )
+    sending.current = done
+    void done.then(() => {
+      if (sending.current === done) sending.current = undefined
+    })
+    return done
+  }
+  /** 直前に選んだ料理の保存に失敗したら、理由が見えるように、選ぶ画面に残る */
+  const addDish = async (date?: string) => {
+    setLeaving(true)
+    const saving = sending.current
+    if (saving && !(await saving)) setLeaving(false)
+    else props.onAddDish({ weekId: saved?.id, startDate, date })
+  }
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
   const [removingBatch, setRemovingBatch] = useState<string>()
@@ -219,6 +245,8 @@ export function WeekView(props: WeekScreenProps) {
           chosenIds={new Set(meals.filter((m) => m.date === pickingDate).map((m) => m.dishId))}
           failure={failure}
           onToggle={(dishId) => void toggleDish(pickingDate, dishId)}
+          leaving={leaving}
+          onAdd={() => void addDish(pickingDate)}
           onClose={() => {
             clearFailure()
             setPickingDate(undefined)
@@ -232,6 +260,8 @@ export function WeekView(props: WeekScreenProps) {
           chosenIds={new Set(batches.map((b) => b.dishId))}
           failure={failure}
           onToggle={toggleBatch}
+          leaving={leaving}
+          onAdd={() => void addDish()}
           onClose={() => {
             clearFailure()
             setPickingBatch(false)

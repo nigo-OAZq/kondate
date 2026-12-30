@@ -3,7 +3,7 @@ import type { Dish } from '../domain/types'
 import { materialsOfWeek } from '../domain/week'
 import type { LastWeek } from './lastWeek'
 import type { Repository } from './repository'
-import { createCloud, HUSBAND, memoryLastWeek, type Cloud } from './testCloud'
+import { createCloud, HUSBAND, memoryLastWeek, WIFE, type Cloud } from './testCloud'
 
 const START = '2026-12-27'
 let cloud: Cloud
@@ -54,6 +54,45 @@ describe('献立に料理を足す', () => {
     ])
     expect(new Set(ids).size).toBe(1)
     expect((await firstWeek()).meals).toHaveLength(2)
+  })
+  it('新しい料理を、保存と同時に献立か作り置き枠へ入れられる', async () => {
+    const wife = await cloud.open(() => today, WIFE)
+    const id = await repo.saveDish({ name: '新作', items: [] }, { startDate: START, date: START })
+    expect(await repo.saveDish({ name: '新作の常備菜', items: [] }, { startDate: START })).toBe(id)
+    const { dishes } = await repo.load()
+    const idOf = (name: string) => dishes.find((d) => d.name === name)!.id
+    const week = await firstWeek()
+    expect(week.id).toBe(id)
+    expect(week.meals).toMatchObject([{ date: START, dishId: idOf('新作') }])
+    expect(week.batches).toMatchObject([{ dishId: idOf('新作の常備菜') }])
+    await expect.poll(async () => (await wife.load()).weeks).toEqual([week])
+    wife.close()
+  })
+  it('入力している間に相手が開始日を変えても、同じ週に入る', async () => {
+    const wife = await cloud.open(() => today, WIFE)
+    const weekId = await repo.addMeal(START, START, curry.id)
+    await expect.poll(async () => (await wife.load()).weeks).toHaveLength(1)
+    await wife.changeStartDate(weekId, '2026-12-28')
+    const slot = { weekId, startDate: START }
+    await repo.saveDish({ name: '新作', items: [] }, { ...slot, date: '2026-12-30' })
+    await repo.saveDish({ name: '新作の常備菜', items: [] }, slot)
+    await expect(
+      repo.saveDish({ name: 'だめ', items: [] }, { ...slot, date: START }),
+    ).rejects.toThrow('7日間')
+    expect(await weeks()).toHaveLength(1)
+    const week = await firstWeek()
+    expect(week.meals.map((m) => m.date)).toEqual([START, '2026-12-30'])
+    expect(week.batches).toHaveLength(1)
+    wife.close()
+  })
+  it('献立に入れられないときは、料理も保存しない', async () => {
+    const before = (await repo.load()).dishes
+    const save = (startDate: string, date: string) =>
+      repo.saveDish({ name: '新作', items: [] }, { startDate, date })
+    await expect(save(START, '2027-01-03')).rejects.toThrow('7日間')
+    await expect(save('2026-12-01', '2026-12-01')).rejects.toThrow('過ぎて')
+    expect((await repo.load()).dishes).toEqual(before)
+    expect(await weeks()).toEqual([])
   })
   it('その週の7日間に入らない日には足せない', async () => {
     await expect(repo.addMeal(START, '2026-12-26', curry.id)).rejects.toThrow('7日間')

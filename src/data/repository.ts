@@ -78,12 +78,21 @@ export interface Status {
 /** そのまま画面に出せる理由を持つエラー */
 export class PlanError extends Error {}
 
+/** 料理を入れる場所。date がなければ、作り置き枠 */
+export interface MealSlot {
+  /** まだ保存していない新しい週なら undefined */
+  weekId?: string
+  startDate: string
+  date?: string
+}
+
 /**
  * データの読み書きの窓口。画面はこれだけを使い、Firestoreを直接触らない。
  */
 export interface Repository {
   load(): Promise<Data>
-  saveDish(draft: DishDraft): Promise<void>
+  /** addTo があれば、献立か作り置き枠にも一緒に入れ、その週のIDを返す。片方だけ保存されることはない */
+  saveDish(draft: DishDraft, addTo?: MealSlot): Promise<string | void>
   /** 今の週と先の週の献立と作り置き枠からも外す */
   /** baseUpdatedAt は画面を開いたときの updatedAt。その後に相手が変えていたら、消さない */
   deleteDish(id: string, baseUpdatedAt?: string): Promise<void>
@@ -630,10 +639,10 @@ export async function openRepository(
   }
 
   /** 料理を変える。終わった週を先に書き残し、使わなくなった材料は後で消す */
-  function writeDishes(work: (data: Working) => void): Promise<void> {
+  function writeDishes<T extends string | void>(work: (data: Working) => T): Promise<T> {
     return write((data) => {
       freezeFinishedWeeks(data, getToday())
-      work(data)
+      const result = work(data)
       // 打ち間違いが候補に残り続けないように、どの料理も使わなくなった材料は消す
       const used = new Set(
         [...data.dishes.values()].flatMap((d) => d.items.map((i) => i.ingredientId)),
@@ -641,6 +650,7 @@ export async function openRepository(
       for (const id of [...data.ingredients.keys()]) {
         if (!used.has(id)) data.ingredients.delete(id)
       }
+      return result
     })
   }
 
@@ -729,6 +739,27 @@ export async function openRepository(
     return week.id
   }
 
+  function putMeal(weeks: Map<string, Week>, startDate: string, date: string, dishId: string) {
+    checkDate(startDate, date)
+    return changeWeekFrom(weeks, startDate, (week) => {
+      // 同じ日に同じ料理は1つだけ
+      if (week.meals.some((m) => m.date === date && m.dishId === dishId)) return week
+      const meal: Meal = { id: newId(), date, dishId }
+      return { ...week, meals: [...week.meals, meal] }
+    })
+  }
+
+  function putBatch(weeks: Map<string, Week>, startDate: string, dishId: string) {
+    return changeWeekFrom(weeks, startDate, (week) => {
+      const batches = batchesOf(week)
+      // 同じ週に同じ料理は1つだけ
+      if (batches.some((b) => b.dishId === dishId)) return week
+      const updatedAt = new Date().toISOString()
+      const batch: Batch = { id: newId(), dishId, eaten: false, updatedAt }
+      return { ...week, batches: [...batches, batch] }
+    })
+  }
+
   // 献立に残っている人数を取り除く。相手の古い版のアプリが書き足したときも、また取り除く
   let tidying = false
   tidy = () => {
@@ -768,8 +799,8 @@ export async function openRepository(
       }
     },
 
-    saveDish(draft) {
-      return writeDishes(({ dishes, ingredients }) => {
+    saveDish(draft, addTo) {
+      return writeDishes<string | void>(({ dishes, ingredients, weeks }) => {
         const now = new Date().toISOString()
         const current = draft.id === undefined ? undefined : dishes.get(draft.id)
         if (draft.baseUpdatedAt !== undefined && current?.updatedAt !== draft.baseUpdatedAt) {
@@ -803,6 +834,13 @@ export async function openRepository(
           createdAt: dishes.get(id)?.createdAt ?? now,
           updatedAt: now,
         })
+        if (!addTo) return
+        const { weekId, date } = addTo
+        // 入力している間に相手が開始日を変えていても、同じ週に入れる
+        const { startDate } = weekId === undefined ? addTo : openWeek(weeks, weekId)
+        return date === undefined
+          ? putBatch(weeks, startDate, id)
+          : putMeal(weeks, startDate, date, id)
       })
     },
 
@@ -832,13 +870,7 @@ export async function openRepository(
     addMeal(startDate, date, dishId) {
       return write(({ dishes, weeks }) => {
         if (!dishes.has(dishId)) throw new PlanError('この料理は削除されています')
-        checkDate(startDate, date)
-        return changeWeekFrom(weeks, startDate, (week) => {
-          // 同じ日に同じ料理は1つだけ
-          if (week.meals.some((m) => m.date === date && m.dishId === dishId)) return week
-          const meal: Meal = { id: newId(), date, dishId }
-          return { ...week, meals: [...week.meals, meal] }
-        })
+        return putMeal(weeks, startDate, date, dishId)
       })
     },
 
@@ -852,14 +884,7 @@ export async function openRepository(
     addBatch(startDate, dishId) {
       return write(({ dishes, weeks }) => {
         if (!dishes.has(dishId)) throw new PlanError('この料理は削除されています')
-        return changeWeekFrom(weeks, startDate, (week) => {
-          const batches = batchesOf(week)
-          // 同じ週に同じ料理は1つだけ
-          if (batches.some((b) => b.dishId === dishId)) return week
-          const updatedAt = new Date().toISOString()
-          const batch: Batch = { id: newId(), dishId, eaten: false, updatedAt }
-          return { ...week, batches: [...batches, batch] }
-        })
+        return putBatch(weeks, startDate, dishId)
       })
     },
 

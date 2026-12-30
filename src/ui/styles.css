@@ -871,6 +871,11 @@ dialog p {
   margin-top: 8px;
 }
 
+.picker-add {
+  width: 100%;
+  margin: 12px 0 4px;
+}
+
 .picker-group {
   margin: 12px 0 4px;
   color: var(--muted);

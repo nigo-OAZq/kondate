@@ -27,6 +27,8 @@ interface Props {
   ingredients: Ingredient[]
   /** 今の週か先の週の、献立か作り置きで使っているか */
   planned: boolean
+  /** 見出しの下に出す案内 */
+  note?: string
   onSave(draft: DishDraft): Promise<void>
   onDelete?: () => Promise<void>
   onCancel(): void
@@ -62,7 +64,7 @@ function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormVa
   }
 }
 
-export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCancel }: Props) {
+export function DishForm({ dish, ingredients, planned, note, onSave, onDelete, onCancel }: Props) {
   const [initial] = useState(() => toFormValues(dish, ingredients))
   const [seenSections] = useState(() =>
     Object.fromEntries(ingredients.map((i) => [i.name, i.section])),
@@ -72,6 +74,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
   const [failure, setFailure] = useState('')
   const [asking, setAsking] = useState<'delete' | 'discard'>()
   const busy = useRef(false)
+  const [saving, setSaving] = useState(false)
 
   const setRows = (update: (rows: FormRow[]) => FormRow[]) =>
     setValues((v) => ({ ...v, rows: update(v.rows) }))
@@ -82,6 +85,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
   const run = async (action: () => Promise<void>, message: string) => {
     if (busy.current) return
     busy.current = true
+    setSaving(true)
     setFailure('')
     try {
       await action()
@@ -90,6 +94,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
       setFailure(error instanceof PlanError ? `${error.message}。` : message)
     } finally {
       busy.current = false
+      setSaving(false)
     }
   }
 
@@ -122,6 +127,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
         <header className="bar">
           <h1>{dish ? '料理を編集' : '料理を追加'}</h1>
         </header>
+        {note && <p className="hint">{note}</p>}
 
         <label className="field">
           <span>料理名</span>
@@ -232,7 +238,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
         </button>
 
         {onDelete && (
-          <button type="button" className="delete-dish" onClick={() => setAsking('delete')}>
+          <button type="button" className="delete-dish" disabled={saving} onClick={() => setAsking('delete')}>
             この料理を削除
           </button>
         )}
@@ -243,11 +249,11 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
               {failure}
             </p>
           )}
-          <button type="button" onClick={cancel}>
+          <button type="button" disabled={saving} onClick={cancel}>
             やめる
           </button>
-          <button type="submit" className="primary">
-            保存
+          <button type="submit" className="primary" disabled={saving}>
+            {saving ? '保存中…' : '保存'}
           </button>
         </footer>
       </form>

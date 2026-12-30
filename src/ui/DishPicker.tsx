@@ -10,6 +10,10 @@ interface Props {
   chosenIds: Set<string>
   failure: string
   onToggle(dishId: string): void
+  /** 新しい料理を登録する画面を開く */
+  onAdd(): void
+  /** その画面へ移る前に、選んだ料理の保存を待っているか */
+  leaving: boolean
   onClose(): void
 }
 
@@ -21,13 +25,15 @@ export function DishPicker({
   failure,
   onToggle,
   onToggleBatch,
+  onAdd,
+  leaving,
   onClose,
 }: Props) {
   return (
     <Modal label={title} className="picker" onClose={onClose}>
       <header className="picker-head">
         <h2>{title}</h2>
-        <button type="button" className="primary" onClick={onClose}>
+        <button type="button" className="primary" disabled={leaving} onClick={onClose}>
           完了
         </button>
         {failure && (
@@ -59,8 +65,11 @@ export function DishPicker({
           <h3 className="picker-group">新しく作る</h3>
         </>
       )}
+      <button type="button" className="picker-add" disabled={leaving} onClick={onAdd}>
+        料理を追加
+      </button>
       {dishes.length === 0 ? (
-        <p className="empty">料理がありません。「料理」から登録してください。</p>
+        <p className="empty">料理がありません。「料理を追加」から登録してください。</p>
       ) : (
         <ul className="picker-list">
           {dishes.map((dish) => (

@@ -30,12 +30,15 @@ export interface FormValues {
 export interface FormErrors {
   name?: string
   url?: string
+  memo?: string
   /** 行の key ごとのエラー */
   rows: Record<string, { name?: string; amount?: string }>
 }
 
 const NUMBER = /^(\d+(\.\d+)?|\.\d+)$/
 const MAX_AMOUNT = 99999
+/** 全部の料理を1つの文書に入れるので、保存先の上限（1MiB）に届かないようにする */
+const MAX_MEMO = 5000
 
 export function parseQuantity(amount: string, unit: string): Quantity | { error: string } {
   const text = normalizeText(amount)
@@ -70,7 +73,12 @@ export function parseForm(
 
   // 全角・半角をそろえるとリンクが変わってしまうので、前後の空白だけを取る
   const url = values.url.trim()
-  if (url !== '' && !isLink(url)) errors.url = 'https:// から始まるリンクを1つだけ入れてください'
+  if (url !== '' && !isLink(url)) errors.url = 'https:// から始まるリンクを1つだけ入れてください（2000文字まで）'
+  // 入力欄で黙って切ると、消えたことに気づけない
+  const memo = values.memo.trim()
+  if (memo.length > MAX_MEMO) {
+    errors.memo = `${MAX_MEMO}文字以下にしてください（今は${memo.length}文字）`
+  }
 
   const items: DishDraft['items'] = []
   for (const row of values.rows) {
@@ -88,10 +96,10 @@ export function parseForm(
     }
   }
 
-  if (errors.name || errors.url || Object.keys(errors.rows).length > 0) {
+  if (errors.name || errors.url || errors.memo || Object.keys(errors.rows).length > 0) {
     return { draft: null, errors }
   }
-  return { draft: { id, name, kind: values.kind, url, memo: values.memo.trim(), items }, errors: null }
+  return { draft: { id, name, kind: values.kind, url, memo, items }, errors: null }
 }
 
 /** 材料名を変える。すでにある材料なら、その売り場に合わせる。 */

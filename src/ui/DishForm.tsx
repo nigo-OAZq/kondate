@@ -363,7 +363,6 @@ export function DishForm({
             <input
               type="url"
               value={values.url}
-              maxLength={2000}
               placeholder="https://"
               aria-invalid={!!errors.url}
               onChange={(e) => {
@@ -377,13 +376,14 @@ export function DishForm({
             <span>メモ（なくてもよい）</span>
             <textarea
               value={values.memo}
-              maxLength={1000}
+              aria-invalid={!!errors.memo}
               rows={4}
               onChange={(e) => {
                 const memo = e.target.value
                 setValues((v) => ({ ...v, memo }))
               }}
             />
+            {errors.memo && <span className="error">{errors.memo}</span>}
           </label>
         </div>
 

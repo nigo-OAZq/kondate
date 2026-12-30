@@ -394,6 +394,10 @@ textarea {
   resize: vertical;
 }
 
+.dish-dialog h2:focus {
+  outline: 0;
+}
+
 .dish-dialog {
   max-height: calc(100dvh - 48px);
 }

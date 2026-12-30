@@ -1,10 +1,15 @@
+import { useState } from 'react'
 import { groupByKind } from '../domain/kinds'
+import { formatAgo, sortByLastMade } from '../domain/lastMade'
 import type { Dish } from '../domain/types'
 import { Modal } from './Modal'
 
 interface Props {
   title: string
   dishes: Dish[]
+  /** 料理ごとの、前に作った日 */
+  lastMade: Map<string, string>
+  today: string
   /** 一覧の上に出す作り置き */
   batches?: { id: string; name: string; madeIn: string; chosen: boolean }[]
   onToggleBatch?(batchId: string): void
@@ -24,6 +29,8 @@ interface Props {
 export function DishPicker({
   title,
   dishes,
+  lastMade,
+  today,
   batches = [],
   candidates = [],
   chosenIds,
@@ -35,6 +42,8 @@ export function DishPicker({
   leaving,
   onClose,
 }: Props) {
+  // 過ぎた日の献立を選ぶと前に作った日も変わる。押している間に並びが動かないように、開いたときのまま使う
+  const [last] = useState(lastMade)
   return (
     <Modal label={title} className="picker" onClose={onClose}>
       <header className="picker-head">
@@ -99,7 +108,7 @@ export function DishPicker({
       {dishes.length === 0 ? (
         <p className="empty">料理がありません。「料理を追加」から登録してください。</p>
       ) : (
-        groupByKind(dishes).map((group) => (
+        groupByKind(sortByLastMade(dishes, last)).map((group) => (
           <section key={group.id} aria-label={group.label}>
             <h3 className="picker-kind">{group.label}</h3>
             <ul className="picker-list">
@@ -111,7 +120,12 @@ export function DishPicker({
                       checked={chosenIds.has(dish.id)}
                       onChange={() => onToggle(dish.id)}
                     />
-                    <span>{dish.name}</span>
+                    <span>
+                      {dish.name}
+                      {last.has(dish.id) && (
+                        <span className="made-in">{formatAgo(last.get(dish.id)!, today)}</span>
+                      )}
+                    </span>
                   </label>
                 </li>
               ))}

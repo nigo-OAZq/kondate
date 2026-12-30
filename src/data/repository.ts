@@ -131,6 +131,11 @@ export interface Repository {
    */
   addCandidate(startDate: string, dishId: string, first?: boolean): Promise<string>
   removeCandidates(weekId: string, candidateIds: string[]): Promise<void>
+  /**
+   * その料理の候補を1回分だけ外す。boughtIds は買った分で、ほかに残っていれば外さない。
+   * 押したときの画面にまだ出ていない、足したばかりの分も、買った分より先に外す
+   */
+  reduceCandidate(weekId: string, dishId: string, boughtIds: string[]): Promise<void>
   /** 候補の1回分を日付に移す。相手が先に使っていたら、同じ料理の別の1回分を使う */
   useCandidate(weekId: string, date: string, candidate: Candidate): Promise<void>
   /** 候補から日付に入れた料理を、候補に戻す */
@@ -577,16 +582,21 @@ export async function openRepository(
 
   /** 端末の控えから、開始日順に全部の週を読む。一覧にない週は、消した週なので出さない */
   async function readWeeks(): Promise<Week[]> {
-    const [{ weeks: entries }, weeks] = await Promise.all([
+    const [{ weeks: entries, dishes }, weeks] = await Promise.all([
       readCatalog(),
       getDocsFromCache(collection(db, 'weeks')),
     ])
     const listed = new Set(entries.map((w) => w.id))
+    const dishIds = new Set(dishes.map((d) => d.id))
     return weeks.docs
       .filter((d) => listed.has(d.id))
       .map((d): Week => {
         const { rev: _rev, ...week } = d.data() as WeekDoc
-        return week
+        if (!week.candidates) return week
+        // 候補を知らない前の版で料理を削除すると、候補だけが残る。書き出したファイルが読めなくなるので除く
+        const known = (id: string) =>
+          dishIds.has(id) || !!week.snapshot?.dishes.some((s) => s.id === id)
+        return { ...week, candidates: week.candidates.filter((c) => known(c.dishId)) }
       })
       .sort((a, b) => (a.startDate < b.startDate ? -1 : 1))
   }
@@ -980,6 +990,15 @@ export async function openRepository(
         ...week,
         candidates: candidatesOf(week).filter((c) => !candidateIds.includes(c.id)),
       }))
+    },
+
+    reduceCandidate(weekId, dishId, boughtIds) {
+      return writeWeek(weekId, (week) => {
+        const all = candidatesOf(week)
+        const same = all.filter((c) => c.dishId === dishId)
+        const removed = same.findLast((c) => !boughtIds.includes(c.id)) ?? same.at(-1)
+        return { ...week, candidates: all.filter((c) => c !== removed) }
+      })
     },
 
     useCandidate(weekId, date, { id, dishId }) {

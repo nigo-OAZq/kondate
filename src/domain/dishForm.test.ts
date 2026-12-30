@@ -68,6 +68,12 @@ describe('parseForm', () => {
       ],
     })
   })
+  it('長すぎるメモとリンクは、切らずに知らせる', () => {
+    const base = { name: 'a', kind: 'main' as const, rows: [], url: '', memo: 'あ'.repeat(5000) }
+    expect(parseForm(base).draft?.memo).toHaveLength(5000)
+    expect(parseForm({ ...base, memo: 'あ'.repeat(5001) }).errors?.memo).toContain('5001文字')
+    expect(parseForm({ ...base, url: `https://example.com/${'a'.repeat(2000)}` }).errors?.url).toBeTruthy()
+  })
   it('料理名なし、材料名なし、数量なしをそれぞれ知らせる', () => {
     const { errors } = parseForm({
       name: '　',

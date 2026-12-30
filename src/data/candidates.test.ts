@@ -1,9 +1,10 @@
+import { arrayRemove, doc, getDoc, updateDoc } from 'firebase/firestore'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBackup, toBackupText } from '../domain/backup'
 import { groupCandidates, isPlanned } from '../domain/week'
 import type { Repository } from './repository'
 import { readList } from './testList'
-import { createCloud, WIFE, type Cloud } from './testCloud'
+import { createCloud, HUSBAND, WIFE, type Cloud } from './testCloud'
 
 const FIRST = '2026-12-27'
 const MONDAY = '2026-12-28'
@@ -157,5 +158,36 @@ describe('今週の副菜・汁物の候補', () => {
     await repo.removeCandidates(id, [(await group())[0]!.id])
     await repo.replaceAll(parseBackup(toBackupText(before)).data)
     expect(await repo.exportAll()).toEqual(before)
+  })
+  it('続けて減らすと、押した分だけ、買っていない分から減る', async () => {
+    const id = await fill(1)
+    await check()
+    await fill(2)
+    const { boughtIds } = groupCandidates(await week(), (await repo.load()).shopping)[0]!
+    const reduceTwice = () =>
+      Promise.all([repo.reduceCandidate(id, soup, boughtIds), repo.reduceCandidate(id, soup, boughtIds)])
+    await reduceTwice()
+    expect(await list()).toEqual(['テスト豆腐 0.5丁✓'])
+    await reduceTwice()
+    expect(await list()).toEqual([])
+  })
+  it('足してすぐ減らすと、足した分が消えて、買った分は残る', async () => {
+    const id = await fill(1)
+    await check()
+    const { boughtIds } = groupCandidates(await week(), (await repo.load()).shopping)[0]!
+    await Promise.all([repo.addCandidate(FIRST, soup), repo.reduceCandidate(id, soup, boughtIds)])
+    expect(await list()).toEqual(['テスト豆腐 0.5丁✓'])
+  })
+  it('前の版のアプリで料理だけが消されても、候補は出ず、書き出したファイルを読み込める', async () => {
+    await fill(1)
+    // 前の版は候補を知らないので、料理の一覧からだけ消える
+    const db = cloud.connect(HUSBAND)
+    const catalog = doc(db, 'shared', 'catalog')
+    const dish = (await getDoc(catalog)).data()!.dishes.find((d: { id: string }) => d.id === soup)
+    await updateDoc(catalog, { dishes: arrayRemove(dish) })
+    await expect.poll(async () => (await week()).candidates).toEqual([])
+    const file = parseBackup(toBackupText(await repo.exportAll()))
+    await repo.replaceAll(file.data)
+    expect((await week()).candidates).toEqual([])
   })
 })

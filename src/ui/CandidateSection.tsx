@@ -10,7 +10,8 @@ interface Props {
   openerOf(dishId: string): (() => void) | undefined
   onPick(): void
   onAdd(dishId: string): void
-  onRemove(candidateId: string): void
+  /** 1回分だけ外す */
+  onReduce(dishId: string): void
 }
 
 /** 日付を決めずに入れておく、今週の副菜と汁物 */
@@ -20,7 +21,7 @@ export function CandidateSection({
   openerOf,
   onPick,
   onAdd,
-  onRemove,
+  onReduce,
 }: Props) {
   if (finished && candidates.length === 0) return null
   const sorted = [...candidates].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
@@ -48,7 +49,7 @@ export function CandidateSection({
                   <button
                     type="button"
                     aria-label={items.length === 1 ? `${name}を候補から外す` : `${name}を1回減らす`}
-                    onClick={() => onRemove(items.at(-1)!.id)}
+                    onClick={() => onReduce(dishId)}
                   >
                     −
                   </button>

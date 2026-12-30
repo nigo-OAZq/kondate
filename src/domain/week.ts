@@ -135,18 +135,23 @@ export const candidatesOf = (week: Week | undefined): Candidate[] => week?.candi
 
 /**
  * 候補を料理ごとにまとめる。同じ料理の中は、もう買った（チェックした）分を先にする。
- * 日付に入れるときは先頭から使い、回数を減らすときは後ろから外すと、買った分が無駄にならない
+ * 日付に入れるときは先頭から使い、減らすときは boughtIds を残すと、買った分が無駄にならない
  */
 export function groupCandidates(
   week: Week | undefined,
   shopping: Shopping,
-): { dishId: string; items: Candidate[] }[] {
+): { dishId: string; items: Candidate[]; boughtIds: string[] }[] {
   const isBought = ({ id }: Candidate) =>
     Object.values(shopping.sources[id]?.items ?? {}).some((m) => m.checked || m.bought)
   const all = candidatesOf(week)
   return [...new Set(all.map((c) => c.dishId))].map((dishId) => {
     const items = all.filter((c) => c.dishId === dishId)
-    return { dishId, items: [...items.filter(isBought), ...items.filter((c) => !isBought(c))] }
+    const bought = items.filter(isBought)
+    return {
+      dishId,
+      items: [...bought, ...items.filter((c) => !isBought(c))],
+      boughtIds: bought.map((c) => c.id),
+    }
   })
 }
 

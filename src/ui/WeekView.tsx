@@ -11,6 +11,7 @@ import {
   weekDates,
 } from '../domain/week'
 import { kindOf, kindOrder } from '../domain/kinds'
+import { lastMadeDates } from '../domain/lastMade'
 import { BatchSection } from './BatchSection'
 import { CandidateSection } from './CandidateSection'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -53,7 +54,8 @@ export function WeekView(props: Props) {
   }
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
-  const [shown, setShown] = useState<ShownDish>()
+  /** 中身を開いている料理と、それを探す週 */
+  const [showing, setShowing] = useState<{ dishId: string; weekId: string | undefined }>()
   const [pickingCandidate, setPickingCandidate] = useState(false)
   const [removingBatch, setRemovingBatch] = useState<string>()
   const [movingId, setMovingId] = useState<string>()
@@ -65,15 +67,23 @@ export function WeekView(props: Props) {
   const dishById = new Map(dishes.map((d) => [d.id, d]))
   const meals = saved?.meals ?? []
   const batchMeals = batchMealsOf(saved)
+  const lastMade = lastMadeDates(weeks, today)
   const made = allBatches(weeks, data, today)
   const madeById = new Map(made.map((b) => [b.id, b]))
-  /** 料理の中身を開く。前の週に作った残りは、その週の内容から探す。見つからなければ undefined */
-  const opener = (dishId: string | undefined, weekId = saved?.id) => {
+  /** 料理の中身。前の週に作った残りは、その週の内容から探す */
+  const findDish = (dishId: string, weekId: string | undefined): ShownDish | undefined => {
     const week = weeks.find((w) => w.id === weekId)
-    const from = week ? materialsOfWeek(week, data, today) : materials
-    const dish = from.dishes.find((d) => d.id === dishId)
-    return dish && (() => setShown({ dish, ingredients: from.ingredients }))
+    const { dishes, ingredients } = week ? materialsOfWeek(week, data, today) : materials
+    const dish = dishes.find((d) => d.id === dishId)
+    return dish && { dish, ingredients }
   }
+  /** 料理の中身を開く操作。料理が見つからなければ undefined */
+  const opener = (dishId: string | undefined, weekId = saved?.id) =>
+    dishId !== undefined && findDish(dishId, weekId)
+      ? () => setShowing({ dishId, weekId })
+      : undefined
+  // 開いている間に相手が変えた内容も、そのまま出す
+  const shown = showing && findDish(showing.dishId, showing.weekId)
   const batches = made.filter((b) => b.weekId === saved?.id)
   const leftovers = leftoversAt(startDate, made)
   const hiddenCount = [...meals, ...batchMeals].filter((m) => !dates.includes(m.date)).length
@@ -92,9 +102,9 @@ export function WeekView(props: Props) {
   }
 
   // 相手の古い版のアプリが料理だけを削除したときは、名前が分からないので出さない
-  const candidates = groupCandidates(saved, data.shopping).flatMap(({ dishId, items }) => {
+  const candidates = groupCandidates(saved, data.shopping).flatMap(({ dishId, items, boughtIds }) => {
     const dish = dishById.get(dishId)
-    return dish ? { dishId, name: dish.name, kind: kindOf(dish), items } : []
+    return dish ? { dishId, name: dish.name, kind: kindOf(dish), items, boughtIds } : []
   })
   /** その日に選べる候補。候補から入れた物は、押すと候補に戻る */
   const candidateChoices = (date: string) => {
@@ -221,7 +231,10 @@ export function WeekView(props: Props) {
           setPickingCandidate(true)
         }}
         onAdd={(dishId) => void run(() => repository.addCandidate(startDate, dishId))}
-        onRemove={(id) => removeCandidates([id])}
+        onReduce={(dishId) => {
+          const bought = candidates.find((c) => c.dishId === dishId)?.boughtIds ?? []
+          if (saved) void run(() => repository.reduceCandidate(saved.id, dishId, bought))
+        }}
       />
 
       <ul className="days">
@@ -351,6 +364,8 @@ export function WeekView(props: Props) {
           batches={batchChoices(pickingDate)}
           onToggleBatch={(batchId) => void toggleBatchMeal(pickingDate, batchId)}
           chosenIds={new Set(meals.filter((m) => m.date === pickingDate).map((m) => m.dishId))}
+          lastMade={lastMade}
+          today={today}
           failure={failure}
           onToggle={(dishId) => void toggleDish(pickingDate, dishId)}
           leaving={leaving}
@@ -366,6 +381,8 @@ export function WeekView(props: Props) {
           title="作り置きの料理"
           dishes={data.dishes}
           chosenIds={new Set(batches.map((b) => b.dishId))}
+          lastMade={lastMade}
+          today={today}
           failure={failure}
           onToggle={toggleBatch}
           leaving={leaving}
@@ -381,6 +398,8 @@ export function WeekView(props: Props) {
           title="今週の副菜・汁物"
           dishes={data.dishes.filter((d) => kindOf(d) !== 'main')}
           chosenIds={new Set(candidates.map((c) => c.dishId))}
+          lastMade={lastMade}
+          today={today}
           failure={failure}
           onToggle={toggleInCandidates}
           leaving={leaving}
@@ -402,7 +421,7 @@ export function WeekView(props: Props) {
           }}
         />
       )}
-      {shown && <DishDialog {...shown} onClose={() => setShown(undefined)} />}
+      {shown && <DishDialog {...shown} onClose={() => setShowing(undefined)} />}
       {moving && saved && (
         <MoveMealDialog
           name={dishById.get(moving.dishId)?.name ?? ''}

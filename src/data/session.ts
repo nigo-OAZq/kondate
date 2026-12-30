@@ -75,8 +75,8 @@ function hurryStartup(ready: () => Promise<void>) {
 }
 
 export function startSession(): Session {
-  // エミュレーターは、開発サーバーを --mode emulator で動かしたときだけ使う
-  const emulator = import.meta.env.DEV && import.meta.env.MODE === 'emulator'
+  // エミュレーターは、--mode emulator を付けて動かしたときだけ使う。公開用のビルドには入らない
+  const emulator = import.meta.env.MODE === 'emulator'
   const config = emulator ? { projectId: 'demo-kondate', apiKey: 'fake' } : firebaseConfig
   if (!config) throw new Error('src/data/firebaseConfig.ts に設定値がありません')
 

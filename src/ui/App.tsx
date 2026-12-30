@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Data, Repository } from '../data/repository'
 import type { Dish } from '../domain/types'
-import { hasJustFinished, isPlanned, localToday } from '../domain/week'
+import { hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
 import { SettingsView } from './SettingsView'
+import { SyncNotice } from './SyncNotice'
 import { ShoppingView } from './ShoppingView'
 import { WeekView } from './WeekView'
 import { isIosBrowser } from './device'
@@ -61,6 +62,12 @@ export function App({ repository: opening, onLogOut }: Props) {
         select(undefined)
         setAdvanced((n) => n + 1)
       }
+    }
+    // 相手が手前の週を作っても見ている週が変わらないように、選ぶ前でも決めておく
+    const shown = latest.current.selection
+    if (!shown || (shown.kind === 'week' && !data.weeks.some((w) => w.id === shown.id))) {
+      const first = initialWeek(data.weeks, today)
+      select(first && { kind: 'week', id: first.id })
     }
     setState({ repository, data, today })
   }, [opening, select])
@@ -131,25 +138,28 @@ export function App({ repository: opening, onLogOut }: Props) {
   if (view.name === 'form') {
     const { dish } = view
     return (
-      <DishForm
-        dish={dish}
-        ingredients={data.ingredients}
-        planned={!!dish && isPlanned(dish.id, data.weeks, today)}
-        onSave={async (draft) => {
-          await repository.saveDish(draft)
-          await reload()
-          show({ name: 'dishes' })
-        }}
-        onDelete={
-          dish &&
-          (async () => {
-            await repository.deleteDish(dish.id)
+      <>
+        <SyncNotice {...repository.status()} />
+        <DishForm
+          dish={dish}
+          ingredients={data.ingredients}
+          planned={!!dish && isPlanned(dish.id, data.weeks, today)}
+          onSave={async (draft) => {
+            await repository.saveDish(draft)
             await reload()
             show({ name: 'dishes' })
-          })
-        }
-        onCancel={() => show({ name: 'dishes' })}
-      />
+          }}
+          onDelete={
+            dish &&
+            (async () => {
+              await repository.deleteDish(dish.id, dish.updatedAt)
+              await reload()
+              show({ name: 'dishes' })
+            })
+          }
+          onCancel={() => show({ name: 'dishes' })}
+        />
+      </>
     )
   }
 
@@ -168,6 +178,7 @@ export function App({ repository: opening, onLogOut }: Props) {
 
   return (
     <div className="with-tabs">
+      <SyncNotice {...repository.status()} />
       {iosBrowser && view.name !== 'settings' && (
         <p className="banner">
           ホーム画面に追加して使ってください。

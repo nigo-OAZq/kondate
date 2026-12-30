@@ -30,12 +30,12 @@ export function DishPicker({
         <button type="button" className="primary" onClick={onClose}>
           完了
         </button>
+        {failure && (
+          <p className="error" role="alert">
+            {failure}
+          </p>
+        )}
       </header>
-      {failure && (
-        <p className="error" role="alert">
-          {failure}
-        </p>
-      )}
       {batches.length > 0 && (
         <>
           <h3 className="picker-group">作り置きから（材料は買い物に足さない）</h3>

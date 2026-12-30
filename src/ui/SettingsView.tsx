@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Data, Repository } from '../data/repository'
+import { PlanError, type Data, type Repository } from '../data/repository'
 import { BackupError, parseBackup, toBackupText, type Backup } from '../domain/backup'
 import { localToday } from '../domain/week'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -92,7 +92,13 @@ export function SettingsView({ data, repository, onReplaced, onLogOut }: Props) 
       await repository.replaceAll(backup.data)
     } catch (error) {
       console.error(error)
-      setMessage({ text: '読み込めませんでした。今のデータは変わっていません。', error: true })
+      setMessage({
+        text:
+          error instanceof PlanError
+            ? `${error.message}。`
+            : '読み込めませんでした。今のデータは変わっていません。',
+        error: true,
+      })
       return
     }
     try {
@@ -167,7 +173,7 @@ export function SettingsView({ data, repository, onReplaced, onLogOut }: Props) 
       <section className="setting">
         <h2>ログアウト</h2>
         <p className="hint">この端末に残した控えを消します。共有データは消えません。</p>
-        <button type="button" onClick={() => setLeaving({ unsent: repository.hasUnsent() })}>
+        <button type="button" onClick={() => setLeaving({ unsent: repository.status().unsent })}>
           ログアウトする
         </button>
       </section>

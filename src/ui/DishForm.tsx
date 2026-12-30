@@ -8,6 +8,7 @@ import {
   type FormRow,
   type FormValues,
 } from '../domain/dishForm'
+import { PlanError } from '../data/repository'
 import { newId } from '../domain/id'
 import {
   SECTIONS,
@@ -64,6 +65,9 @@ function toFormValues(dish: Dish | undefined, ingredients: Ingredient[]): FormVa
 
 export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCancel }: Props) {
   const [initial] = useState(() => toFormValues(dish, ingredients))
+  const [seenSections] = useState(() =>
+    Object.fromEntries(ingredients.map((i) => [i.name, i.section])),
+  )
   const [values, setValues] = useState(initial)
   const [errors, setErrors] = useState<FormErrors>({ rows: {} })
   const [failure, setFailure] = useState('')
@@ -84,7 +88,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
       await action()
     } catch (error) {
       console.error(error)
-      setFailure(message)
+      setFailure(error instanceof PlanError ? `${error.message}。` : message)
     } finally {
       busy.current = false
     }
@@ -98,7 +102,7 @@ export function DishForm({ dish, ingredients, planned, onSave, onDelete, onCance
       return
     }
     setErrors({ rows: {} })
-    const { draft } = result
+    const draft = { ...result.draft, baseUpdatedAt: dish?.updatedAt, seenSections }
     void run(() => onSave(draft), '保存できませんでした。もう一度試してください。')
   }
 

@@ -130,4 +130,8 @@ export interface DishDraft {
   name: string
   servings: number
   items: { name: string; section: SectionId; quantity: Quantity }[]
+  /** 編集を始めたときの updatedAt。その後に相手が変えていたら、保存しない */
+  baseUpdatedAt?: string
+  /** 編集を始めたときの、材料名ごとの売り場。自分が変えていない売り場で、相手の変更を戻さないため */
+  seenSections?: Record<string, SectionId>
 }

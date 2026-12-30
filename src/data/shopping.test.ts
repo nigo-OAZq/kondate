@@ -109,7 +109,7 @@ describe('「家にある」と、手で足した物', () => {
     await repo.addExtra(START, { name: '洗剤', amount: '2本', section: 'household' })
     const [wrap] = (await view()).shopping.extras
     await repo.setExtraChecked(id, wrap!.id, true)
-    await expect.poll(() => repo.hasUnsent()).toBe(false)
+    await expect.poll(() => repo.status().unsent).toBe(false)
     repo.close()
     repo = await cloud.open(() => today, HUSBAND, lastWeek)
     expect((await view()).shopping.extras).toMatchObject([

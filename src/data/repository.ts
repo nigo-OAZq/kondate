@@ -1,11 +1,10 @@
+import { FirebaseError } from 'firebase/app'
 import {
   collection,
   deleteField,
   doc,
   getDocFromCache,
-  getDocFromServer,
   getDocsFromCache,
-  getDocsFromServer,
   onSnapshot,
   runTransaction,
   setDoc,
@@ -17,6 +16,7 @@ import {
 import { normalizeText } from '../domain/dishForm'
 import { newId } from '../domain/id'
 import {
+  EMPTY_SHOPPING,
   completeSectionOrder,
   moveInOrder,
   type ShoppingLine,
@@ -59,6 +59,12 @@ export interface Data {
   lastWeekId: string | undefined
 }
 
+export interface Status {
+  offline: boolean
+  /** まだ相手に届いていない変更があるか */
+  unsent: boolean
+}
+
 /** そのまま画面に出せる理由を持つエラー */
 export class PlanError extends Error {}
 
@@ -69,7 +75,8 @@ export interface Repository {
   load(): Promise<Data>
   saveDish(draft: DishDraft): Promise<void>
   /** 今の週と先の週の献立と作り置き枠からも外す */
-  deleteDish(id: string): Promise<void>
+  /** baseUpdatedAt は画面を開いたときの updatedAt。その後に相手が変えていたら、消さない */
+  deleteDish(id: string, baseUpdatedAt?: string): Promise<void>
   /** 献立に料理を足す。その開始日の週がなければ作る。週のIDを返す */
   addMeal(startDate: string, date: string, dishId: string): Promise<string>
   removeMeal(weekId: string, mealId: string): Promise<void>
@@ -102,8 +109,7 @@ export interface Repository {
   replaceAll(data: AllData): Promise<void>
   /** 相手の変更が届いたときなど、読み直しが要るたびに呼ばれる。戻り値でやめる */
   subscribe(listener: () => void): () => void
-  /** まだ相手に届いていない変更があるか */
-  hasUnsent(): boolean
+  status(): Status
   close(): void
 }
 
@@ -112,6 +118,10 @@ interface WeekEntry {
   id: string
   startDate: string
   frozen: boolean
+  /** この週の献立の文書を最後に変えたときの番号 */
+  rev?: number
+  /** 買い物リストの印の文書を、読み込みで置き換えたときの番号 */
+  marksRev?: number
 }
 
 /**
@@ -120,14 +130,24 @@ interface WeekEntry {
  * 週の重なりや材料の重複が起きない。
  */
 interface Catalog {
+  /** 変えるたびに1増える番号。文書は別々に届くので、全部そろったかをこれで見分ける */
+  rev?: number
   dishes: Dish[]
   ingredients: Ingredient[]
   weeks: WeekEntry[]
   sectionOrder?: { order: SectionId[]; updatedAt: string }
+  /**
+   * 最近の操作と、その結果。保存の返事だけが途切れると同じ操作がやり直されるので、
+   * もう済んでいるかをこれで見分け、二重に入らないようにする。
+   */
+  ops?: { id: string; result: string | null }[]
 }
 
+/** 覚えておく操作の数。やり直しの間に相手が挟む分を見込む */
+const OPS_KEPT = 20
+
 /** 献立の文書。買い物リストの印は、圏外でも変えるので別の文書に分ける */
-type WeekDoc = Omit<Week, 'shopping'>
+type WeekDoc = Omit<Week, 'shopping'> & { rev?: number }
 
 function buildSeed(now: number): { dishes: Dish[]; ingredients: Ingredient[] } {
   const updatedAt = new Date(now).toISOString()
@@ -199,13 +219,47 @@ function dropBatchMeals(weeks: Map<string, Week>, batchIds: Set<string>) {
   }
 }
 
+/** 電波が弱いときに、返事を待つ長さ */
+const WAIT = 15_000
+/** つながり直すまでの短い間は、圏外と言わずに待つ長さ */
+const RECONNECT_WAIT = 5_000
+
+const OFFLINE =
+  '電波がないため、変更できませんでした。圏外でできるのは、買い物リストのチェックや手での追加だけです'
+const OFFLINE_NEW_WEEK =
+  '電波がないため、追加できませんでした。まだ何も入れていない新しい週は、圏外では作れません'
+const UNSURE =
+  '電波が弱く、保存できたか確かめられませんでした。電波のある所で、内容を確かめてください'
+
+const CONFLICT =
+  '相手が先にこの料理を変更しました。「やめる」で戻り、最新の内容を開き直してください'
+
+const isUnreachable = (error: unknown) =>
+  error instanceof FirebaseError &&
+  (error.code === 'unavailable' || error.code === 'deadline-exceeded')
+
+/** 決めた長さだけ待つ。間に合わなければ undefined */
+async function within<T>(ms: number, promise: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms)
+  })
+  try {
+    return await Promise.race([promise, limit])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Firestoreは undefined を保存できないので、項目ごと取り除く */
 const clean = <T extends object>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
-const entryOf = (week: WeekDoc): WeekEntry => ({
+const entryOf = (week: WeekDoc, rev: number, marksRev?: number): WeekEntry => ({
   id: week.id,
   startDate: week.startDate,
   frozen: !!week.snapshot,
+  rev,
+  marksRev,
 })
 
 /** 中身を読んでいない、終わった週の代わり。日付の重なりを調べるためだけに使う */
@@ -243,27 +297,79 @@ export async function openRepository(
 
   // 控えを新しく保つために、開いている間ずっと受け取り続ける
   const stops: (() => void)[] = []
+  const notify = () => {
+    for (const listener of listeners) listener()
+  }
+
+  // 手元に届いている内容と、届くのを待っている処理
+  let catalog: Catalog | undefined
+  let weekRevs = new Map<string, number>()
+  let marksRevs = new Map<string, number>()
+  const waiting = new Set<() => void>()
+  const arrived = () => {
+    for (const check of [...waiting]) check()
+  }
+  /** rev の変更と、それに関わる週と印が、全部手元に届くまで待つ */
+  const arrival = (rev: number) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        if (!catalog || (catalog.rev ?? 0) < rev) return
+        const complete = catalog.weeks.every(
+          (w) =>
+            (weekRevs.get(w.id) ?? -1) >= (w.rev ?? 0) &&
+            (marksRevs.get(w.id) ?? 0) >= (w.marksRev ?? 0),
+        )
+        if (!complete) return
+        waiting.delete(check)
+        resolve()
+      }
+      waiting.add(check)
+      check()
+    })
+
+  let offline = false
+  let connected = false
+  let reconnecting: ReturnType<typeof setTimeout> | undefined
+  const setOffline = (value: boolean) => {
+    clearTimeout(reconnecting)
+    reconnecting = undefined
+    if (offline === value) return
+    offline = value
+    notify()
+  }
+  const checkConnection = () => {
+    if (navigator.onLine === false) setOffline(true)
+    else if (connected) setOffline(false)
+    else reconnecting ??= setTimeout(() => setOffline(true), RECONNECT_WAIT)
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', checkConnection)
+    window.addEventListener('offline', checkConnection)
+    stops.push(() => {
+      window.removeEventListener('online', checkConnection)
+      window.removeEventListener('offline', checkConnection)
+    })
+  }
+  stops.push(() => clearTimeout(reconnecting))
   const close = () => {
     for (const stop of stops) stop()
     listeners.clear()
   }
   await new Promise<void>((resolve, reject) => {
     let ready = false
-    let catalog: Catalog | undefined
     // 前に開いたときの控えがあるか。初めての端末では、印が届く前に開かないように全部待つ
     let hasCopy = false
-    let weekIds = new Set<string>()
     const synced = { catalog: false, weeks: false, shopping: false }
 
     const update = () => {
       if (!ready) {
-        const cached = hasCopy && catalog?.weeks.every((w) => weekIds.has(w.id))
+        const cached = hasCopy && catalog?.weeks.every((w) => weekRevs.has(w.id))
         const complete = synced.catalog && synced.weeks && synced.shopping
         if (!catalog || !(cached || complete)) return
         ready = true
         resolve()
       }
-      for (const listener of listeners) listener()
+      notify()
     }
     const fail = (error: FirestoreError) => {
       close()
@@ -277,6 +383,9 @@ export async function openRepository(
         options,
         (snapshot) => {
           catalog = snapshot.data()
+          arrived()
+          connected = !snapshot.metadata.fromCache
+          checkConnection()
           synced.catalog ||= !snapshot.metadata.fromCache
           hasCopy ||= !!catalog && !synced.catalog
           // まだ誰も使っていなければ、定番の料理を入れて始める
@@ -289,7 +398,8 @@ export async function openRepository(
         collection(db, 'weeks'),
         options,
         (snapshot) => {
-          weekIds = new Set(snapshot.docs.map((d) => d.id))
+          weekRevs = new Map(snapshot.docs.map((d) => [d.id, (d.data().rev as number) ?? 0]))
+          arrived()
           synced.weeks ||= !snapshot.metadata.fromCache
           update()
         },
@@ -300,6 +410,8 @@ export async function openRepository(
         options,
         (snapshot) => {
           unsent = snapshot.metadata.hasPendingWrites
+          marksRevs = new Map(snapshot.docs.map((d) => [d.id, (d.data().rev as number) ?? 0]))
+          arrived()
           synced.shopping ||= !snapshot.metadata.fromCache
           update()
         },
@@ -317,23 +429,27 @@ export async function openRepository(
   }
 
   async function readCatalog(): Promise<Catalog> {
-    const catalog = (await getDocFromCache(catalogRef)).data()
-    if (!catalog) throw new Error('共有データがありません')
-    return catalog
+    const copy = (await getDocFromCache(catalogRef)).data()
+    if (!copy) throw new Error('共有データがありません')
+    return copy
   }
 
-  /** 端末の控えから、開始日順に全部の週を読む */
+  /** 端末の控えから、開始日順に全部の週を読む。一覧にない週は、消した週なので出さない */
   async function readWeeks(): Promise<Week[]> {
-    const [weeks, shopping] = await Promise.all([
+    const [{ weeks: entries }, weeks, shopping] = await Promise.all([
+      readCatalog(),
       getDocsFromCache(collection(db, 'weeks')),
       getDocsFromCache(collection(db, 'shopping')),
     ])
+    const listed = new Set(entries.map((w) => w.id))
     const marks = new Map(shopping.docs.map((d) => [d.id, d.data() as ShoppingDoc]))
     return weeks.docs
+      .filter((d) => listed.has(d.id))
       .map((d): Week => {
-        const week = d.data() as WeekDoc
-        const mark = marks.get(week.id)
-        return mark ? { ...week, shopping: fromShoppingDoc(mark) } : week
+        const { rev: _rev, ...week } = d.data() as WeekDoc
+        const shopping = fromShoppingDoc(marks.get(d.id) ?? {})
+        const touched = Object.values(shopping).some((list) => list.length > 0)
+        return touched ? { ...week, shopping } : week
       })
       .sort((a, b) => (a.startDate < b.startDate ? -1 : 1))
   }
@@ -347,25 +463,50 @@ export async function openRepository(
 
   /**
    * 最新の共有データを読んで書き換える。途中で相手が変えていたら、最初からやり直す。
-   * work が返した文書は、直後の load() で見えるように控えにも入れる。
+   * 直後の load() で見えるように、変更が手元に届くまで待ってから戻る。
+   * work は、結果（作った週のIDなど）と、変えた後の内容を返す。何も変えなければ next は undefined
    */
-  function transact<T>(
-    work: (tx: Transaction) => Promise<{ result: T; written: DocumentReference<any, any>[] }>,
+  function transact<T extends string | void>(
+    work: (
+      tx: Transaction,
+      catalog: Catalog,
+      rev: number,
+    ) => Promise<{ result: T; next: Catalog | undefined }>,
+    offlineReason = OFFLINE,
   ): Promise<T> {
+    const id = newId()
     const run = queue.then(async () => {
-      const { result, written } = await runTransaction(db, work)
-      // 保存は済んでいる。読み直しに失敗しても、後から届く変更で追いつく
-      // 読み込みのように大量に変えたときは、1つずつだと遅いので、まとめて読む
-      await Promise.allSettled(
-        written.length > 10
-          ? [
-              getDocFromServer(catalogRef),
-              getDocsFromServer(collection(db, 'weeks')),
-              getDocsFromServer(collection(db, 'shopping')),
-            ]
-          : written.map((ref) => getDocFromServer(ref)),
-      )
-      return result
+      if (navigator.onLine === false) throw new PlanError(offlineReason)
+      // 一度でも保存を頼んだら、返事がなくても保存されているかもしれない
+      let sent = false
+      let expired = false
+      const attempt = runTransaction(db, async (tx) => {
+        const catalog = (await tx.get(catalogRef)).data()
+        if (!catalog) throw new Error('共有データがありません')
+        const done = catalog.ops?.find((op) => op.id === id)
+        if (done) return { result: (done.result ?? undefined) as T, rev: catalog.rev }
+        const rev = (catalog.rev ?? 0) + 1
+        const { result, next } = await work(tx, catalog, rev)
+        // 諦めたと画面に出した後で、保存されてしまわないようにする
+        if (expired) throw new PlanError(offlineReason)
+        if (!next) return { result, rev: undefined }
+        const ops = [...(catalog.ops ?? []), { id, result: (result as string | undefined) ?? null }].slice(-OPS_KEPT)
+        tx.set(catalogRef, clean({ ...next, rev, ops }))
+        sent = true
+        return { result, rev }
+      })
+      const outcome = await within(WAIT, attempt).catch((error: unknown) => {
+        if (isUnreachable(error)) return undefined
+        throw error
+      })
+      if (!outcome) {
+        expired = true
+        attempt.catch(() => {})
+        throw new PlanError(sent ? UNSURE : offlineReason)
+      }
+      // 保存は済んでいる。間に合わなくても、後から届く変更で追いつく
+      if (outcome.rev !== undefined) await within(WAIT, arrival(outcome.rev))
+      return outcome.result
     })
     queue = run.catch(() => {})
     return run
@@ -375,10 +516,11 @@ export async function openRepository(
    * 料理、材料、週を読み、work で書き換えた分だけ保存する。途中で失敗したら、何も変えない。
    * 終わって書き残した週は普段は読まない。要るときは extraWeekId で渡す。
    */
-  function write<T>(work: (data: Working) => T, extraWeekId?: string): Promise<T> {
-    return transact(async (tx) => {
-      const catalog = (await tx.get(catalogRef)).data()
-      if (!catalog) throw new Error('共有データがありません')
+  function write<T extends string | void>(
+    work: (data: Working) => T,
+    { extraWeekId, offlineReason }: { extraWeekId?: string; offlineReason?: string } = {},
+  ): Promise<T> {
+    return transact(async (tx, catalog, rev) => {
       const weeks = new Map(catalog.weeks.map((w) => [w.id, placeholder(w)]))
       await Promise.all(
         catalog.weeks
@@ -401,25 +543,21 @@ export async function openRepository(
       }
       const result = work(after)
 
-      const written: DocumentReference<any, any>[] = []
-      for (const [id, week] of after.weeks) {
-        if (before.weeks.get(id) === week) continue
-        tx.set(weekRef(id), clean(week))
-        written.push(weekRef(id))
-      }
+      const entries = new Map(catalog.weeks.map((w) => [w.id, w]))
       const next: Catalog = {
         ...catalog,
         dishes: [...after.dishes.values()],
         ingredients: [...after.ingredients.values()],
-        // 読まなかった週は、終わって書き残した週なので、印はそのまま
-        weeks: [...after.weeks.values()].map(entryOf),
+        weeks: [...after.weeks.values()].map((week) => {
+          const entry = entries.get(week.id)
+          if (entry && before.weeks.get(week.id) === week) return entry
+          tx.set(weekRef(week.id), clean({ ...week, rev }))
+          return entryOf(week, rev, entry?.marksRev)
+        }),
       }
-      if (JSON.stringify(next) !== JSON.stringify(catalog)) {
-        tx.set(catalogRef, clean(next))
-        written.push(catalogRef)
-      }
-      return { result, written }
-    })
+      const same = JSON.stringify(next) === JSON.stringify(catalog)
+      return { result, next: same ? undefined : next }
+    }, offlineReason)
   }
 
   /** 料理を変える。終わった週を先に書き残し、使わなくなった材料は後で消す */
@@ -476,7 +614,10 @@ export async function openRepository(
     sending++
     setDoc(shoppingRef(weekId), patch, { merge: true })
       .catch(console.error)
-      .finally(() => sending--)
+      .finally(() => {
+        sending--
+        notify()
+      })
   }
 
   async function writeShopping(weekId: string, patch: object): Promise<void> {
@@ -525,11 +666,18 @@ export async function openRepository(
     saveDish(draft) {
       return writeDishes(({ dishes, ingredients }) => {
         const now = new Date().toISOString()
+        const current = draft.id === undefined ? undefined : dishes.get(draft.id)
+        if (draft.baseUpdatedAt !== undefined && current?.updatedAt !== draft.baseUpdatedAt) {
+          throw new PlanError(
+            current ? CONFLICT : '相手がこの料理を削除しました。「やめる」で戻ってください',
+          )
+        }
         const byName = new Map([...ingredients.values()].map((i) => [i.name, i]))
         const items = draft.items.map((item) => {
           const name = normalizeText(item.name)
           let ingredient = byName.get(name)
-          if (!ingredient || ingredient.section !== item.section) {
+          const chosen = !ingredient || draft.seenSections?.[name] !== item.section
+          if (!ingredient || (chosen && ingredient.section !== item.section)) {
             ingredient = {
               id: ingredient?.id ?? newId(),
               name,
@@ -553,8 +701,12 @@ export async function openRepository(
       })
     },
 
-    deleteDish(id) {
+    deleteDish(id, baseUpdatedAt) {
       return writeDishes(({ dishes, weeks }) => {
+        const current = dishes.get(id)
+        if (current && baseUpdatedAt !== undefined && current.updatedAt !== baseUpdatedAt) {
+          throw new PlanError(CONFLICT)
+        }
         dishes.delete(id)
         const today = getToday()
         const dropped = new Set<string>()
@@ -646,7 +798,7 @@ export async function openRepository(
           if (batchMeals.some((m) => m.date === date && m.batchId === batchId)) return week
           return { ...week, batchMeals: [...batchMeals, { id: newId(), date, batchId }] }
         })
-      }, maker?.id)
+      }, { extraWeekId: maker?.id })
     },
 
     removeBatchMeal(weekId, batchMealId) {
@@ -669,7 +821,7 @@ export async function openRepository(
           batches: batchesOf(week).map((b) => (b.id === batchId ? { ...b, eaten, updatedAt } : b)),
           updatedAt,
         })
-      }, weekId)
+      }, { extraWeekId: weekId })
     },
 
     changeStartDate(weekId, startDate) {
@@ -697,8 +849,11 @@ export async function openRepository(
 
     async addExtra(startDate, item) {
       const saved = (await readWeeks()).find((w) => w.startDate === startDate)
+      if (saved) openWeek(new Map([[saved.id, saved]]), saved.id)
       const weekId =
-        saved?.id ?? (await write(({ weeks }) => changeWeekFrom(weeks, startDate, (week) => week)))
+        saved?.id ?? (await write(({ weeks }) => changeWeekFrom(weeks, startDate, (week) => week), {
+          offlineReason: OFFLINE_NEW_WEEK,
+        }))
       const id = newId()
       const extra = {
         id,
@@ -708,7 +863,7 @@ export async function openRepository(
         updatedAt: new Date().toISOString(),
         order: nextOrder(),
       }
-      await writeShopping(weekId, { extras: { [id]: extra } })
+      sendShopping(weekId, { extras: { [id]: extra } })
       return weekId
     },
 
@@ -726,13 +881,10 @@ export async function openRepository(
     },
 
     moveSection(id, step) {
-      return transact(async (tx) => {
-        const catalog = (await tx.get(catalogRef)).data()
-        if (!catalog) throw new Error('共有データがありません')
+      return transact(async (_tx, catalog) => {
         const order = moveInOrder(completeSectionOrder(catalog.sectionOrder?.order), id, step)
         const sectionOrder = { order, updatedAt: new Date().toISOString() }
-        tx.set(catalogRef, { ...catalog, sectionOrder })
-        return { result: undefined, written: [catalogRef] }
+        return { result: undefined, next: { ...catalog, sectionOrder } }
       })
     },
 
@@ -759,25 +911,25 @@ export async function openRepository(
       const order = settings.find((s) => s.id === 'sectionOrder')
       const last = settings.find((s) => s.id === 'lastWeek')
       const now = new Date().toISOString()
-      await transact(async (tx) => {
-        const old = (await tx.get(catalogRef)).data()?.weeks ?? []
+      await transact(async (tx, old, rev) => {
         const kept = new Set(weeks.map((w) => w.id))
-        const written: DocumentReference<any, any>[] = [catalogRef]
-        for (const { id } of old) {
+        for (const { id } of old.weeks) {
           if (kept.has(id)) continue
           tx.delete(weekRef(id)).delete(shoppingRef(id))
-          written.push(weekRef(id), shoppingRef(id))
         }
         for (const { shopping, ...week } of weeks) {
-          tx.set(weekRef(week.id), clean(week))
-          if (shopping) tx.set(shoppingRef(week.id), clean(toShoppingDoc(shopping, now)))
-          else tx.delete(shoppingRef(week.id))
-          written.push(weekRef(week.id), shoppingRef(week.id))
+          tx.set(weekRef(week.id), clean({ ...week, rev }))
+          const marks = toShoppingDoc(shopping ?? EMPTY_SHOPPING, now)
+          tx.set(shoppingRef(week.id), clean({ ...marks, rev }))
         }
-        const catalog: Catalog = { dishes, ingredients, weeks: weeks.map(entryOf) }
-        if (order) catalog.sectionOrder = { order: order.order, updatedAt: order.updatedAt }
-        tx.set(catalogRef, clean(catalog))
-        return { result: undefined, written }
+        const next: Catalog = {
+          ops: old.ops,
+          dishes,
+          ingredients,
+          weeks: weeks.map((week) => entryOf(week, rev, rev)),
+        }
+        if (order) next.sectionOrder = { order: order.order, updatedAt: order.updatedAt }
+        return { result: undefined, next }
       })
       lastWeek.set(last && { weekId: last.weekId, updatedAt: last.updatedAt })
     },
@@ -787,7 +939,7 @@ export async function openRepository(
       return () => listeners.delete(listener)
     },
 
-    hasUnsent: () => sending > 0 || unsent,
+    status: () => ({ offline, unsent: sending > 0 || unsent }),
 
     close,
   }

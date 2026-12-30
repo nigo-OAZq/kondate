@@ -114,6 +114,37 @@ describe('2人で同じデータを使う', () => {
       expect(week!.snapshot!.dishes.map((d) => d.name).sort()).toEqual(['みそ汁', 'カレーライス'].sort())
     })
   })
+  it('同じ料理を編集していたら、後から保存した人に知らせ、先の変更は消えない', async () => {
+    const opened = await dish(husband, 'みそ汁')
+    const edit = (name: string) => ({
+      id: opened.id,
+      name,
+      servings: 2,
+      items: [],
+      baseUpdatedAt: opened.updatedAt,
+    })
+    await wife.saveDish(edit('豚汁'))
+    await expect(husband.saveDish(edit('けんちん汁'))).rejects.toThrow('相手が先に')
+    await eventually(async () => {
+      expect((await husband.load()).dishes.find((d) => d.id === opened.id)!.name).toBe('豚汁')
+    })
+    await expect(husband.deleteDish(opened.id, opened.updatedAt)).rejects.toThrow('相手が先に')
+    await wife.deleteDish(opened.id)
+    await expect(husband.saveDish(edit('けんちん汁'))).rejects.toThrow('削除しました')
+  })
+  it('料理の編集中に相手が変えた売り場を、触っていなければ戻さない', async () => {
+    const [soup, tofu] = [await dish(husband, 'みそ汁'), await dish(wife, '冷ややっこ')]
+    const item = (section: 'tofu' | 'other') => ({
+      name: '豆腐',
+      section,
+      quantity: { kind: 'text' as const, text: '適量' },
+    })
+    const base = { servings: 2, seenSections: { 豆腐: 'tofu' as const } }
+    await wife.saveDish({ ...base, id: tofu.id, name: tofu.name, items: [item('other')] })
+    await husband.saveDish({ ...base, id: soup.id, name: soup.name, items: [item('tofu')] })
+    const { ingredients } = await husband.load()
+    expect(ingredients.find((i) => i.name === '豆腐')!.section).toBe('other')
+  })
   it('最後に見ていた週は、相手に伝わらない', async () => {
     const curry = await dish(husband, 'カレーライス')
     const id = await husband.addMeal(START, START, curry.id)

@@ -15,6 +15,7 @@ import {
 import { kindOf, kindOrder } from '../domain/kinds'
 import { lastMadeDates } from '../domain/lastMade'
 import { BatchSection } from './BatchSection'
+import { wordsOf } from '../domain/search'
 import { CandidateSection } from './CandidateSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { DishDialog, DishName, type ShownDish } from './DishDialog'
@@ -94,6 +95,11 @@ export function WeekView(props: Props) {
   const batches = made.filter((b) => b.weekId === saved?.id)
   const leftovers = leftoversAt(startDate, made)
   const hiddenCount = [...meals, ...batchMeals].filter((m) => !dates.includes(m.date)).length
+  /** 選ぶ画面の検索で見る文字 */
+  const wordsIn = (dishId: string, weekId: string | undefined, name: string) => {
+    const found = findDish(dishId, weekId)
+    return found ? wordsOf(found.dish, found.ingredients) : [name]
+  }
   /** その日に選べる作り置き。食べきった分は、もう入れてある日にだけ外せるように出す */
   const batchChoices = (date: string) => {
     const chosen = new Set(batchMeals.filter((m) => m.date === date).map((m) => m.batchId))
@@ -105,6 +111,7 @@ export function WeekView(props: Props) {
         name: b.name,
         madeIn: b.weekId === saved?.id ? 'この週の分' : `${formatDate(b.weekStart)}からの週の分`,
         chosen: chosen.has(b.id),
+        words: wordsIn(b.dishId, b.weekId, b.name),
       }))
   }
 
@@ -126,7 +133,9 @@ export function WeekView(props: Props) {
       ...candidates
         .filter((c) => !onDay.some((m) => m.dishId === c.dishId))
         .map(({ dishId, name, items }) => ({ dishId, name, left: items.length, chosen: false })),
-    ].sort((a, b) => a.name.localeCompare(b.name, 'ja'))
+    ]
+      .map((c) => ({ ...c, words: wordsIn(c.dishId, saved?.id, c.name) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ja'))
   }
   const toggleCandidate = (date: string, dishId: string) => {
     if (!saved) return
@@ -444,6 +453,8 @@ export function WeekView(props: Props) {
       {pickingDate && (
         <DishPicker
           title={`${formatDate(pickingDate)}の料理`}
+          wordsOf={(dish) => wordsOf(dish, data.ingredients)}
+          groups={data.same.groups}
           candidates={candidateChoices(pickingDate)}
           onToggleCandidate={(dishId) => toggleCandidate(pickingDate, dishId)}
           // 候補にある料理を下からも選ぶと、材料が二重になるので出さない
@@ -468,6 +479,8 @@ export function WeekView(props: Props) {
       {pickingBatch && (
         <DishPicker
           title="作り置きの料理"
+          wordsOf={(dish) => wordsOf(dish, data.ingredients)}
+          groups={data.same.groups}
           dishes={data.dishes}
           chosenIds={new Set(batches.map((b) => b.dishId))}
           lastMade={lastMade}
@@ -485,6 +498,8 @@ export function WeekView(props: Props) {
       {pickingCandidate && (
         <DishPicker
           title="今週の副菜・汁物"
+          wordsOf={(dish) => wordsOf(dish, data.ingredients)}
+          groups={data.same.groups}
           dishes={data.dishes.filter((d) => kindOf(d) !== 'main')}
           chosenIds={new Set(candidates.map((c) => c.dishId))}
           lastMade={lastMade}

@@ -238,6 +238,7 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
         <DishList
           dishes={data.dishes}
           ingredients={data.ingredients}
+          groups={data.same.groups}
           onAdd={() => setView({ name: 'form', back: { name: 'dishes' } })}
           onEdit={(dish) => setView({ name: 'form', dish, back: { name: 'dishes' } })}
         />

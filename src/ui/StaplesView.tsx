@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { PlanError, type Data, type Repository } from '../data/repository'
 import { namesOf } from '../domain/sameNames'
+import { searcher } from '../domain/search'
 import { STAPLE_STATES, needsBuying } from '../domain/staples'
 import { SECTIONS, type Staple } from '../domain/types'
+import { NotFound, SearchBox } from './SearchBox'
 import { StapleDialog } from './StapleDialog'
 
 interface Props {
@@ -19,6 +21,9 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
   const [editing, setEditing] = useState<Staple | 'new'>()
   const [failure, setFailure] = useState('')
   const { staples } = data
+  const [query, setQuery] = useState('')
+  const matches = searcher(query, data.same.groups)
+  const found = staples.filter((s) => matches([s.name]))
   const short = staples.filter(needsBuying).length
 
   const run = async (action: () => Promise<void>, after = onChanged) => {
@@ -59,11 +64,15 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
       {staples.length === 0 ? (
         <p className="empty">まだ常備品がありません。「常備品を追加」から登録してください。</p>
       ) : (
-        <p className="left">{short === 0 ? '全部そろっています' : `買い足し ${short}件`}</p>
+        <>
+          <SearchBox label="常備品を探す" value={query} onChange={setQuery} />
+          <p className="left">{short === 0 ? '全部そろっています' : `買い足し ${short}件`}</p>
+          {found.length === 0 && <NotFound query={query} />}
+        </>
       )}
 
       {data.sectionOrder.map((section) => {
-        const items = staples.filter((s) => s.section === section)
+        const items = found.filter((s) => s.section === section)
         if (items.length === 0) return null
         return (
           <section key={section} className="shop-section">

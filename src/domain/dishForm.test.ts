@@ -65,7 +65,7 @@ describe('parseForm', () => {
       url: 'https://example.com/Ａ',
       memo: '弱火で\n10分',
       items: [
-        { name: '玉ねぎ', section: 'produce', quantity: { kind: 'number', value: 1, unit: '個' } },
+        { name: '玉ねぎ', section: 'produce', quantity: { kind: 'number', value: 1, unit: '個' }, was: 'a' },
       ],
     })
   })

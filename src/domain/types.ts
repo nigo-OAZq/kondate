@@ -29,6 +29,11 @@ export interface DishItem {
   id: string
   ingredientId: string
   quantity: Quantity
+  /**
+   * 買い物リストの印に使う名前。同じ物の別の書き方に直したとき、直す前の名前を残す。
+   * 印の名前が変わらないので、チェックも、相手が圏外で付けて後から届く印も、そのまま効く
+   */
+  markName?: string
 }
 
 /** 主菜、副菜、汁物 */
@@ -228,7 +233,8 @@ export interface DishDraft {
   /** 省くと今のまま、空なら消す */
   url?: string
   memo?: string
-  items: { name: string; section: SectionId; quantity: Quantity }[]
+  /** was は、編集する前の行の DishItem の id。足した行では、見つからない id か undefined */
+  items: { name: string; section: SectionId; quantity: Quantity; was?: string }[]
   /** 編集を始めたときの updatedAt。その後に相手が変えていたら、保存しない */
   baseUpdatedAt?: string
   /** 編集を始めたときの、材料名ごとの売り場。自分が変えていない売り場で、相手の変更を戻さないため */

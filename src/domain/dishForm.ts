@@ -93,7 +93,7 @@ export function parseForm(
     if ('error' in quantity) rowErrors.amount = quantity.error
     if (rowErrors.name || rowErrors.amount) errors.rows[row.key] = rowErrors
     if (rowName !== '' && !('error' in quantity)) {
-      items.push({ name: rowName, section: row.section, quantity })
+      items.push({ name: rowName, section: row.section, quantity, was: row.key })
     }
   }
 

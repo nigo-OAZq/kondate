@@ -249,6 +249,39 @@ p {
   word-break: auto-phrase;
 }
 
+/* 検索欄 */
+.search {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.search input {
+  padding-inline: 18px 48px;
+  border-radius: 999px;
+}
+
+.search button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 20px;
+}
+
+/* 絞って短くなっても、打っている欄が動かないようにする */
+.picker:has(.search) {
+  height: calc(100dvh - 48px);
+}
+
+/* 一覧を送っても、文字を直せるようにする */
+.picker-head .search {
+  flex-basis: 100%;
+  margin: 12px 0 0;
+}
+
 /* カード。同じまとまりの行は1枚に入れ、行の間は点線で分ける */
 .dishes,
 .shop-section ul,

@@ -25,7 +25,6 @@ import {
   homeKey,
   TINY,
   moveInOrder,
-  totalMark,
   type Part,
 } from '../domain/shopping'
 import type {
@@ -381,12 +380,6 @@ function withoutGroup({ groups }: SameNames, group: NameGroup): NameGroup[] {
   }
   return groups.filter((g) => !isSameGroup(g, group))
 }
-
-/** 今の書き方の印に移した後の、前の書き方の印を消す */
-const cleared = (keys: string[]) =>
-  Object.fromEntries(
-    keys.map((key) => [key, { checked: deleteField(), bought: deleteField(), done: deleteField() }]),
-  )
 
 type SourcePatch = Partial<Omit<Exclude<SourcesPatch<FieldValue>[string], FieldValue>, 'until'>>
 
@@ -944,8 +937,28 @@ export async function openRepository(
         const seen = new Map(
           Object.entries(draft.seenSections ?? {}).map(([n, section]) => [names.keyOf(n), section]),
         )
-        const items = draft.items.map((item) => {
+        const itemById = new Map(current?.items.map((i) => [i.id, i]))
+        /** 同じ物の別の書き方に直した行なら、付けてある印の名前を引き継ぐ */
+        const markNameOf = (name: string, was: string | undefined) => {
+          const old = was === undefined ? undefined : itemById.get(was)
+          const oldName = old && ingredients.get(old.ingredientId)?.name
+          if (oldName === undefined || names.keyOf(oldName) !== names.keyOf(name)) return undefined
+          const markName = old?.markName ?? oldName
+          return markName === name ? undefined : markName
+        }
+        const rows = draft.items.map((item) => {
           const name = normalizeText(item.name)
+          return { item, name, markName: markNameOf(name, item.was) }
+        })
+        /** 組を外した後で、別の材料が印に使っている名前の材料を足したら、印が混ざらない名前にする */
+        const separate = (name: string, was: string | undefined) => {
+          const old = was === undefined ? undefined : itemById.get(was)
+          const isNew = !old || ingredients.get(old.ingredientId)?.name !== name
+          return isNew && rows.some((r) => r.markName === name && names.keyOf(r.name) !== names.keyOf(name))
+            ? `${name} ${newId()}`
+            : undefined
+        }
+        const items = rows.map(({ item, name, markName = separate(name, item.was) }) => {
           let ingredient = byName.get(name)
           const key = names.keyOf(name)
           const current = names.sectionOf(name)
@@ -963,7 +976,7 @@ export async function openRepository(
             byName.set(other.name, moved)
             ingredients.set(other.id, moved)
           }
-          return { id: newId(), ingredientId: ingredient.id, quantity: item.quantity }
+          return { id: newId(), ingredientId: ingredient.id, quantity: item.quantity, markName }
         })
         const id = draft.id ?? newId()
         const dish: Dish = {
@@ -1166,37 +1179,32 @@ export async function openRepository(
     async setChecked(parts, checked) {
       const { sources = {} } = await readShoppingDoc()
       return sendSources(
-        patchOf(parts, ({ sourceId, key, former, need }) => {
-          const bought = totalMark(sources[sourceId]?.items, [key, ...former]).bought || deleteField()
-          return {
-            items: {
-              ...cleared(former),
-              [key]: checked
-                ? { checked: need, ...(former.length > 0 && { bought }) }
-                : // 相手が先に消していても、外したほうが後に届いたら、買う物に戻す
-                  { checked: deleteField(), bought, done: deleteField() },
-            },
-          }
-        }),
+        patchOf(parts, ({ sourceId, key, need }) => ({
+          items: {
+            [key]: checked
+              ? { checked: need }
+              : {
+                  // 相手が先に消していても、外したほうが後に届いたら、買う物に戻す
+                  checked: deleteField(),
+                  bought: sources[sourceId]?.items?.[key]?.bought ?? deleteField(),
+                  done: deleteField(),
+                },
+          },
+        })),
       )
     },
 
     async setAtHome(parts, atHome) {
       const { sources = {} } = await readShoppingDoc()
       return sendSources(
-        patchOf(parts, ({ sourceId, name, key, former, checked }) => {
+        patchOf(parts, ({ sourceId, name, key, checked }) => {
           const home: SourceMarks['home'] = { [homeKey(name)]: atHome ? 'home' : 'buy' }
-          const mark = totalMark(sources[sourceId]?.items, [key, ...former])
+          const mark = sources[sourceId]?.items?.[key]
           // 同じ献立でチェックした後に増えた分だけなら、買った分のチェックは残す
-          const keep = !checked && mark.checked > mark.bought
+          const keep = !checked && (mark?.checked ?? 0) > (mark?.bought ?? 0)
           // 相手のチェックがまだ届いていなくても、後から届いたこちらが効くように、必ず外す
           return atHome && !keep
-            ? {
-                home,
-                items: Object.fromEntries(
-                  [key, ...former].map((k) => [k, { checked: deleteField() }]),
-                ),
-              }
+            ? { home, items: { [key]: { checked: deleteField() } } }
             : { home }
         }),
       )
@@ -1231,12 +1239,9 @@ export async function openRepository(
     async removeChecked({ parts, stapleIds, extraIds }) {
       const { sources = {}, extras = {}, extraChecks = {}, bought = {} } = await readShoppingDoc()
       const at = new Date().toISOString()
-      const markOf = ({ sourceId }: Part, key: string) => sources[sourceId]?.items?.[key]
-      const keysOf = ({ key, former }: Part) => [key, ...former]
+      const markOf = ({ sourceId, key }: Part) => sources[sourceId]?.items?.[key]
       // 押す直前に相手がチェックを外した行は、消さずに残す
-      const removing = parts.filter((p) =>
-        keysOf(p).some((k) => markOf(p, k)?.checked !== undefined),
-      )
+      const removing = parts.filter((p) => markOf(p)?.checked !== undefined)
       const checkedExtras = extraIds.filter((id) => extraChecks[id] !== undefined)
       const pick = <T>(map: Record<string, T>, ids: string[]) =>
         Object.fromEntries(ids.flatMap((id) => (map[id] === undefined ? [] : [[id, map[id]]])))
@@ -1245,7 +1250,7 @@ export async function openRepository(
         extraChecks: pick(extraChecks, checkedExtras),
         bought: pick(bought, stapleIds),
       }
-      const clearedOthers = Object.fromEntries(
+      const cleared = Object.fromEntries(
         Object.entries(before).map(([name, map]) => [
           name,
           Object.fromEntries(Object.keys(map).map((id) => [id, deleteField()])),
@@ -1253,10 +1258,9 @@ export async function openRepository(
       )
       await sendSources(
         patchOf(removing, (part) => {
-          const { checked } = totalMark(sources[part.sourceId]?.items, keysOf(part))
+          const checked = markOf(part)!.checked!
           return {
             items: {
-              ...cleared(part.former),
               [part.key]: {
                 bought: checked,
                 // チェックした後に増えた分がまだ残っていれば、それは買う物として残す
@@ -1265,25 +1269,17 @@ export async function openRepository(
             },
           }
         }),
-        clearedOthers,
+        cleared,
       )
       return () =>
         sendSources(
           patchOf(removing, (part) => ({
-            items: Object.fromEntries(
-              keysOf(part).map((k) => {
-                const { checked, bought, done } = markOf(part, k) ?? {}
-                return [
-                  k,
-                  {
-                    // 相手がその間にチェックを外したら、そのままにする。前の書き方の分は、消した分を戻す
-                    ...(k !== part.key && { checked: checked ?? deleteField() }),
-                    bought: bought ?? deleteField(),
-                    done: done ?? deleteField(),
-                  },
-                ]
-              }),
-            ),
+            items: {
+              [part.key]: {
+                bought: markOf(part)!.bought ?? deleteField(),
+                done: markOf(part)!.done ?? deleteField(),
+              },
+            },
           })),
           before,
         )

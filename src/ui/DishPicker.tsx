@@ -1,20 +1,25 @@
 import { useState } from 'react'
 import { groupByKind } from '../domain/kinds'
 import { formatAgo, sortByLastMade } from '../domain/lastMade'
-import type { Dish } from '../domain/types'
+import { searcher } from '../domain/search'
+import type { Dish, NameGroup } from '../domain/types'
 import { Modal } from './Modal'
+import { NotFound, SearchBox } from './SearchBox'
 
 interface Props {
   title: string
   dishes: Dish[]
+  /** 検索で見る文字 */
+  wordsOf(dish: Dish): string[]
+  groups: NameGroup[]
   /** 料理ごとの、前に作った日 */
   lastMade: Map<string, string>
   today: string
   /** 一覧の上に出す作り置き */
-  batches?: { id: string; name: string; madeIn: string; chosen: boolean }[]
+  batches?: { id: string; name: string; madeIn: string; chosen: boolean; words: string[] }[]
   onToggleBatch?(batchId: string): void
   /** 一番上に出す、今週の副菜・汁物の候補。left は、まだ日付に入れていない回数 */
-  candidates?: { dishId: string; name: string; left: number; chosen: boolean }[]
+  candidates?: { dishId: string; name: string; left: number; chosen: boolean; words: string[] }[]
   onToggleCandidate?(dishId: string): void
   chosenIds: Set<string>
   failure: string
@@ -29,10 +34,12 @@ interface Props {
 export function DishPicker({
   title,
   dishes,
+  wordsOf,
+  groups,
   lastMade,
   today,
-  batches = [],
-  candidates = [],
+  batches: allBatches = [],
+  candidates: allCandidates = [],
   chosenIds,
   failure,
   onToggle,
@@ -44,6 +51,12 @@ export function DishPicker({
 }: Props) {
   // 過ぎた日の献立を選ぶと前に作った日も変わる。押している間に並びが動かないように、開いたときのまま使う
   const [last] = useState(lastMade)
+  const [query, setQuery] = useState('')
+  const matches = searcher(query, groups)
+  const candidates = allCandidates.filter((c) => matches(c.words))
+  const batches = allBatches.filter((b) => matches(b.words))
+  const found = dishes.filter((d) => matches(wordsOf(d)))
+  const isEmpty = dishes.length + allCandidates.length + allBatches.length === 0
   return (
     <Modal label={title} className="picker" onClose={onClose}>
       <header className="picker-head">
@@ -51,6 +64,9 @@ export function DishPicker({
         <button type="button" className="primary" disabled={leaving} onClick={onClose}>
           完了
         </button>
+        {!isEmpty && (
+          <SearchBox label="料理名か材料で探す" value={query} onChange={setQuery} />
+        )}
         {failure && (
           <p className="error" role="alert">
             {failure}
@@ -101,14 +117,17 @@ export function DishPicker({
           </ul>
         </>
       )}
-      {candidates.length + batches.length > 0 && <h3 className="picker-group">新しく作る</h3>}
+      {candidates.length + batches.length > 0 && found.length > 0 && <h3 className="picker-group">新しく作る</h3>}
       <button type="button" className="picker-add" disabled={leaving} onClick={onAdd}>
         料理を追加
       </button>
-      {dishes.length === 0 ? (
+      {dishes.length === 0 && query.trim() === '' ? (
         <p className="empty">料理がありません。「料理を追加」から登録してください。</p>
+      ) : found.length === 0 ? (
+        // 上の候補か作り置きに見つかった物があれば、何も言わない
+        candidates.length + batches.length === 0 && <NotFound query={query} />
       ) : (
-        groupByKind(sortByLastMade(dishes, last)).map((group) => (
+        groupByKind(sortByLastMade(found, last)).map((group) => (
           <section key={group.id} aria-label={group.label}>
             <h3 className="picker-kind">{group.label}</h3>
             <ul className="picker-list">

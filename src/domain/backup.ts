@@ -80,7 +80,9 @@ function isMaterials(dishes: unknown, ingredients: unknown): boolean {
         isText(d.updatedAt) &&
         isListOf(
           d.items,
-          (i) => isFilled(i.id) && ids.has(i.ingredientId) && isQuantity(i.quantity),
+          (i) => isFilled(i.id) && ids.has(i.ingredientId) &&
+            isQuantity(i.quantity) &&
+            (i.markName === undefined || isFilled(i.markName)),
         ),
     ) && isUnique(dishes, 'id')
   )

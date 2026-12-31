@@ -6,6 +6,7 @@ import type { NameGroup } from '../domain/types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Modal } from './Modal'
 import { QuestionDialog } from './QuestionDialog'
+import { isConverting } from './SearchBox'
 import { Sheet } from './Sheet'
 
 interface Props {
@@ -217,7 +218,7 @@ function GroupDialog({ group, groups, suggestions, failure, onSubmit, onDelete, 
             onChange={(e) => setAdding(e.target.value)}
             onKeyDown={(e) => {
               // 名前を続けて足せるように、Enterでは保存しない。変換を決めるEnterには何もしない
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+              if (e.key !== 'Enter' || isConverting(e)) return
               e.preventDefault()
               add()
             }}

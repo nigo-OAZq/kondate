@@ -1,5 +1,6 @@
 import { isLink } from './link'
-import type { DishDraft, DishKind, Ingredient, Quantity, SectionId } from './types'
+import type { Names } from './sameNames'
+import type { DishDraft, DishKind, Quantity, SectionId } from './types'
 
 /** 前後の空白と、全角・半角の違いをそろえる。 */
 export function normalizeText(text: string): string {
@@ -102,29 +103,34 @@ export function parseForm(
   return { draft: { id, name, kind: values.kind, url, memo, items }, errors: null }
 }
 
-/** 材料名を変える。すでにある材料なら、その売り場に合わせる。 */
+/** 材料名を変える。すでにある材料か、それと同じ物なら、その売り場に合わせる。 */
 export function renameRow(
   rows: FormRow[],
   key: string,
   name: string,
-  ingredients: Ingredient[],
+  names: Names,
 ): FormRow[] {
-  const normalized = normalizeText(name)
+  const target = names.keyOf(name)
   const known =
-    normalized === ''
+    target === ''
       ? undefined
-      : (rows.find((r) => r.key !== key && normalizeText(r.name) === normalized) ??
-        ingredients.find((i) => i.name === normalized))
+      : (rows.find((r) => r.key !== key && names.keyOf(r.name) === target)?.section ??
+        names.sectionOf(name))
   return rows.map((r) =>
-    r.key === key ? { ...r, name, section: known?.section ?? r.chosenSection } : r,
+    r.key === key ? { ...r, name, section: known ?? r.chosenSection } : r,
   )
 }
 
-/** 売り場を変える。同じ名前の材料の行は、まとめて変える。 */
-export function changeSection(rows: FormRow[], key: string, section: SectionId): FormRow[] {
-  const target = normalizeText(rows.find((r) => r.key === key)?.name ?? '')
+/** 売り場を変える。同じ物の行は、まとめて変える。 */
+export function changeSection(
+  rows: FormRow[],
+  key: string,
+  section: SectionId,
+  names: Names,
+): FormRow[] {
+  const target = names.keyOf(rows.find((r) => r.key === key)?.name ?? '')
   return rows.map((r) =>
-    r.key === key || (target !== '' && normalizeText(r.name) === target)
+    r.key === key || (target !== '' && names.keyOf(r.name) === target)
       ? { ...r, section, chosenSection: section }
       : r,
   )

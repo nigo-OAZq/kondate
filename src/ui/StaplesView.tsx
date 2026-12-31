@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { PlanError, type Data, type Repository } from '../data/repository'
+import { namesOf } from '../domain/sameNames'
 import { STAPLE_STATES, needsBuying } from '../domain/staples'
 import { SECTIONS, type Staple } from '../domain/types'
 import { StapleDialog } from './StapleDialog'
@@ -8,21 +9,23 @@ interface Props {
   data: Data
   repository: Repository
   onChanged(): Promise<void>
+  /** 追加や編集を保存した後に、onChanged の代わりに呼ぶ */
+  onSaved(): Promise<void>
 }
 
 const LABELS = new Map(SECTIONS.map((s) => [s.id, s.label]))
 
-export function StaplesView({ data, repository, onChanged }: Props) {
+export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
   const [editing, setEditing] = useState<Staple | 'new'>()
   const [failure, setFailure] = useState('')
   const { staples } = data
   const short = staples.filter(needsBuying).length
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<void>, after = onChanged) => {
     setFailure('')
     try {
       await action()
-      await onChanged()
+      await after()
       return true
     } catch (error) {
       console.error(error)
@@ -102,10 +105,11 @@ export function StaplesView({ data, repository, onChanged }: Props) {
         <StapleDialog
           staple={editing === 'new' ? undefined : editing}
           ingredients={data.ingredients}
+          names={namesOf(data.same.groups, data.ingredients)}
           failure={failure}
           onClose={close}
           onSubmit={async (item, base) => {
-            if (await run(() => repository.saveStaple(item, base))) close()
+            if (await run(() => repository.saveStaple(item, base), onSaved)) close()
           }}
           onDelete={async (id) => {
             if (await run(() => repository.removeStaple(id))) close()

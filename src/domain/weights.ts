@@ -1,4 +1,5 @@
 import { normalizeText } from './dishForm'
+import type { Names } from './sameNames'
 import type { Weight } from './types'
 
 export const MAX_GRAMS = 99999
@@ -9,6 +10,16 @@ const GRAMS: Record<string, number> = { g: 1, グラム: 1, kg: 1000, キログ�
 const counterOf = (unit: string) => (/^(玉|コ|ケ|ヶ)$/.test(unit) ? '個' : unit)
 
 const gramsOf = (unit: string): number | undefined => GRAMS[unit.toLowerCase()]
+
+/** 材料ごとの目安。同じ物に2つあれば、代表の目安を使う。代表になければ、先に登録したほう */
+export function weightsByKey(weights: Weight[], names: Names): Map<string, Weight> {
+  const byKey = new Map<string, Weight>()
+  for (const weight of weights) {
+    const key = names.keyOf(weight.name)
+    if (!byKey.has(key) || weight.name === names.labelOf(weight.name)) byKey.set(key, weight)
+  }
+  return byKey
+}
 
 /**
  * 買い物リストで合算するときの単位と、そこへ直すときに掛ける数。

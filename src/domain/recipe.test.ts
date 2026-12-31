@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseForm } from './dishForm'
 import { describeServings, parseReadRecipe, toRows, type ReadRecipe } from './recipe'
+import { namesOf } from './sameNames'
 
 const item = (patch: Partial<ReadRecipe['items'][number]> = {}) => ({
   name: '玉ねぎ',
@@ -13,7 +14,7 @@ const item = (patch: Partial<ReadRecipe['items'][number]> = {}) => ({
 const rows = (servings: number | null, items: ReadRecipe['items'], known = [] as [string, 'tofu'][]) =>
   toRows(
     { name: '', kind: null, servings, items },
-    known.map(([name, section]) => ({ id: name, name, section, updatedAt: '' })),
+    namesOf([], known.map(([name, section]) => ({ id: name, name, section, updatedAt: '' }))),
   ).map((r) => [r.name, r.amount, r.unit, r.section])
 
 describe('読み取った返事を調べる', () => {
@@ -80,7 +81,7 @@ describe('登録画面に入れる', () => {
   })
   it('入れたままの形で保存できる', () => {
     const items = [item(), item({ name: '塩', amount: null, words: '少々', section: 'pantry' })]
-    const values = { name: '新作', kind: 'main' as const, url: '', memo: '', rows: toRows({ name: '', kind: null, servings: 4, items }, []) }
+    const values = { name: '新作', kind: 'main' as const, url: '', memo: '', rows: toRows({ name: '', kind: null, servings: 4, items }, namesOf([], [])) }
     expect(parseForm(values).draft!.items.map((i) => i.quantity)).toEqual([
       { kind: 'number', value: 1, unit: '個' },
       { kind: 'text', text: '少々' },

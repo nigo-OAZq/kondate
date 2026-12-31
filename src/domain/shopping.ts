@@ -1,16 +1,19 @@
 import { formatQuantity } from './dishForm'
+import { namesOf } from './sameNames'
 import { needsBuying } from './staples'
 import {
   SECTIONS,
   type Dish,
   type Ingredient,
+  type SameNames,
   type SectionId,
   type Shopping,
+  type SourceMarks,
   type Staple,
   type Week,
   type Weight,
 } from './types'
-import { convertUnit } from './weights'
+import { convertUnit, weightsByKey } from './weights'
 import { batchesOf, candidatesOf, isFinished, weekDates, weekEnd } from './week'
 
 /** 材料をそろえる期間。片方だけでもよい */
@@ -31,8 +34,12 @@ export interface Source {
 export interface Part {
   sourceId: string
   until: string
+  /** 料理に書いた材料名 */
+  name: string
   /** 印を付ける材料。itemKey の値 */
   key: string
+  /** 同じ物の前の書き方で付いている印。key と合わせて数え、次に印を変えるときに key へ移す */
+  former: string[]
   /** その献立で要る量の全部。「適量」なら1 */
   need: number
   /** この行に出す量。料理に登録した単位のまま */
@@ -40,7 +47,7 @@ export interface Part {
   checked: boolean
   /** この量を計算した料理の updatedAt */
   seen: string
-  /** 同じ料理の、同じ名前で別の単位の材料。itemKey の値 */
+  /** 同じ料理の、同じ物で書き方か単位が違う材料。itemKey の値 */
   others: string[]
 }
 
@@ -61,7 +68,7 @@ export const EMPTY_SHOPPING: Shopping = { sources: {}, extras: [], bought: [] }
 
 // 材料名が「__」で始まると保存先の項目名に使えないので、前に文字を付ける
 export const itemKey = (name: string, unit: string | null) => `c${JSON.stringify([name, unit])}`
-const nameOf = (key: string): string => JSON.parse(key.slice(1))[0]
+const partsOfKey = (key: string): [name: string, unit: string | null] => JSON.parse(key.slice(1))
 export const homeKey = (name: string) => `h${name}`
 
 /** 今日の時点で効いている期間。終わりの日が過ぎたら undefined（全部）に戻る */
@@ -102,13 +109,25 @@ export function sourcesOf(weeks: Week[], today: string, period?: Period): Source
     })
 }
 
+/** いくつかの書き方に分かれた印を、合わせて数える */
+export function totalMark(items: SourceMarks['items'] | undefined, keys: string[]) {
+  let bought = 0
+  let checked = 0
+  for (const key of keys) {
+    const mark = items?.[key]
+    bought += mark?.bought ?? 0
+    checked += Math.max(mark?.bought ?? 0, mark?.checked ?? 0)
+  }
+  return { bought, checked }
+}
+
 /** 1/3 を足し合わせたときなどの計算の誤差は、残っていることにしない */
 export const TINY = 1e-6
 
 /**
  * 献立の材料を、登録した分量のまま合算し、買う物と「家にある物」に分ける。
- * 足すのは名前と単位が両方同じものだけ。ただし、目安の重さがある材料は、グラムを個数に直して足す。
- * 印は登録した単位のまま持つので、後で目安を変えても残る。買って消した分は入れない。
+ * 足すのは名前と単位が両方同じものだけ。書き方が違っても、同じ物なら同じ名前とみなす。ただし、目安の重さがある材料は、グラムを個数に直して足す。
+ * 印は料理に書いた名前と単位のまま持つので、後で目安や「同じ物」を変えても残る。買って消した分は入れない。
  * 同じ名前の常備品が「ある」なら、自動で「家にある物」に入れる。チェックした分は動かさない。
  */
 export function buildRows(
@@ -117,16 +136,23 @@ export function buildRows(
     dishes,
     ingredients,
     weights,
-  }: { dishes: Dish[]; ingredients: Ingredient[]; weights: Weight[] },
+    same: { groups },
+  }: {
+    dishes: Dish[]
+    ingredients: Ingredient[]
+    weights: Weight[]
+    same: Pick<SameNames, 'groups'>
+  },
   shopping: Shopping,
   staples: Staple[],
 ): { listed: ShoppingRow[]; home: ShoppingRow[] } {
   const dishById = new Map(dishes.map((d) => [d.id, d]))
   const ingredientById = new Map(ingredients.map((i) => [i.id, i]))
-  const weightByName = new Map(weights.map((w) => [w.name, w]))
-  const stocked = new Set(staples.filter((s) => !needsBuying(s)).map((s) => s.name))
+  const names = namesOf(groups, ingredients)
+  const weightByKey = weightsByKey(weights, names)
+  const stocked = new Set(staples.filter((s) => !needsBuying(s)).map((s) => names.keyOf(s.name)))
   // 圏外で同じ名前が2つ登録されたときは、どちらかが足りなければ買う
-  for (const s of staples) if (needsBuying(s)) stocked.delete(s.name)
+  for (const s of staples) if (needsBuying(s)) stocked.delete(names.keyOf(s.name))
 
   const checkedRows = new Map<string, ShoppingRow>()
   const openRows = new Map<string, ShoppingRow>()
@@ -147,13 +173,28 @@ export function buildRows(
       const need = quantity.kind === 'number' ? before + quantity.value : 1
       needs.set(key, { ingredient, unit, need })
     }
-    /** この献立の、その名前の材料に付けた印。単位は問わない */
+    const written = new Set([...needs.values()].map((n) => n.ingredient.name))
+    /** 同じ物の別の書き方で、今の料理にはもうない物か。印を付けた後に書き方だけを直した分になる */
+    const isFormer = (former: string, name: string) =>
+      !written.has(former) && names.keyOf(former) === names.keyOf(name)
+    /** この献立の、その材料に付けた印。単位は問わない */
     const units = (name: string) =>
-      Object.entries(marks?.items ?? {}).filter(([k]) => nameOf(k) === name)
+      Object.entries(marks?.items ?? {}).filter(([k]) => partsOfKey(k)[0] === name)
+    // 前の書き方の印を、2つの材料で使い回さない
+    const claimed = new Set<string>()
     for (const [key, { ingredient, unit, need }] of needs) {
-      const { name, section } = ingredient
-      const mark = marks?.items[key]
-      const same = [...needs].filter(([, n]) => n.ingredient === ingredient).map(([k]) => k)
+      const { name } = ingredient
+      const group = names.keyOf(name)
+      const label = names.labelOf(name)
+      // 書き方だけを直した材料は、前の書き方で付けた印の分も足して数える
+      const former = Object.keys(marks?.items ?? {}).filter((k) => {
+        const [formerName, formerUnit] = partsOfKey(k)
+        return k !== key && formerUnit === unit && !claimed.has(k) && isFormer(formerName, name)
+      })
+      for (const k of former) claimed.add(k)
+      const same = [...needs]
+        .filter(([, n]) => names.keyOf(n.ingredient.name) === group)
+        .map(([k]) => k)
       const others = same.filter((k) => k !== key)
       // 単位を変えても、買って消した材料なら出さない
       const settled = units(name).some(
@@ -164,17 +205,16 @@ export function buildRows(
           !(seen !== done.seen && seen < done.at),
       )
       if (settled) continue
-      const bought = mark?.bought ?? 0
-      const checked = Math.max(bought, mark?.checked ?? 0)
+      const { bought, checked } = totalMark(marks?.items, [key, ...former])
       const put = (rows: Map<string, ShoppingRow>, amount: number, isChecked: boolean) => {
         if (amount <= TINY) return
-        const weight = weightByName.get(name)
+        const weight = weightByKey.get(group)
         const shown = unit === null ? null : convertUnit(unit, weight)
-        const rowKey = itemKey(name, shown && shown.unit)
+        const rowKey = itemKey(label, shown && shown.unit)
         const row = rows.get(rowKey) ?? {
           key: rowKey,
-          name,
-          section,
+          name: label,
+          section: names.sectionOf(name) ?? ingredient.section,
           measure: shown && { unit: shown.unit, amount: 0 },
           checked: isChecked,
           added: false,
@@ -189,11 +229,13 @@ export function buildRows(
           }
         }
         const { id: sourceId, until } = source
-        row.parts.push({ sourceId, until, key, need, amount, checked: isChecked, seen, others })
+        row.parts.push({ sourceId, until, name, key, former, need, amount, checked: isChecked, seen, others })
         rows.set(rowKey, row)
       }
-      const choice = marks?.home[homeKey(name)]
-      const atHome = choice === 'home' || (choice !== 'buy' && stocked.has(name))
+      const choice =
+        marks?.home[homeKey(name)] ??
+        Object.entries(marks?.home ?? {}).find(([k]) => isFormer(k.slice(1), name))?.[1]
+      const atHome = choice === 'home' || (choice !== 'buy' && stocked.has(group))
       put(checkedRows, Math.min(need, checked) - bought, true)
       put(atHome ? homeRows : openRows, need - checked, false)
     }

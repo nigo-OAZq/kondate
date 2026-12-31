@@ -18,6 +18,7 @@ import {
   type Dish,
   type Ingredient,
   type ItemMark,
+  type NameGroup,
   type Quantity,
   type Shopping,
   type SourceMarks,
@@ -77,9 +78,11 @@ interface Options {
   sources?: Shopping['sources']
   staples?: Staple[]
   weights?: Weight[]
+  groups?: NameGroup[]
+  materials?: Ingredient[]
 }
-const build = (weeks: Week[], { dishes = [one, two], today = START, period, sources = {}, staples = [], weights = [] }: Options = {}) =>
-  buildRows(sourcesOf(weeks, today, period), { dishes, ingredients, weights }, { ...EMPTY_SHOPPING, sources }, staples)
+const build = (weeks: Week[], { dishes = [one, two], today = START, period, sources = {}, staples = [], weights = [], groups = [], materials = ingredients }: Options = {}) =>
+  buildRows(sourcesOf(weeks, today, period), { dishes, ingredients: materials, weights, same: { groups } }, { ...EMPTY_SHOPPING, sources }, staples)
 const show = (rows: ReturnType<typeof build>['listed']) =>
   rows.map((r) => `${r.name} ${formatLine(r)}${r.checked ? '✓' : ''}`)
 const list = (weeks: Week[], options?: Options) => show(build(weeks, options).listed)
@@ -332,5 +335,84 @@ describe('売り場の順番', () => {
     expect(moveInOrder(all, 'produce', 1).slice(0, 2)).toEqual(['meat', 'produce'])
     expect(moveInOrder(all, 'produce', -1)).toEqual(all)
     expect(moveInOrder(all, 'other', 1)).toEqual(all)
+  })
+})
+
+describe('同じ物', () => {
+  const material = (id: string, name: string, section: Ingredient['section'] = 'pantry'): Ingredient => ({ id, name, section, updatedAt: '' })
+  const materials = [material('soy', 'しょうゆ'), material('kanji', '醤油', 'other'), material('carrot', 'にんじん'), material('kana', 'ニンジン')]
+  const groups = [{ names: ['しょうゆ', '醤油'] }]
+  const hira = dish('hira', [['soy', num(2, '大さじ')]])
+  const kanji = dish('kanji', [['kanji', num(1, '大さじ')]])
+  const dishes = [hira, kanji]
+  const both = [week(START, [['hira'], ['kanji']])]
+  const base = { dishes, materials, groups }
+  const checked = (name: string, amount: number) => mark({ [itemKey(name, '大さじ')]: { checked: amount } })
+
+  it('書き方が違っても、代表の名前と売り場の1行になる', () => {
+    const { listed } = build(both, base)
+    expect(show(listed)).toEqual(['しょうゆ 大さじ3'])
+    expect(listed[0]!.section).toBe('pantry')
+    expect(list([week(START, [['kanji']])], base)).toEqual(['しょうゆ 大さじ1'])
+    expect(list(both, { ...base, groups: [{ names: ['醤油', 'しょうゆ'] }] })).toEqual(['醤油 大さじ3'])
+  })
+  it('かなだけの違いは、組がなくても先に登録した名前の1行になる', () => {
+    const carrots = [dish('a', [['kana', num(1, '本')]]), dish('b', [['carrot', num(2, '本')]])]
+    expect(list([week(START, [['a'], ['b']])], { dishes: carrots, materials })).toEqual(['にんじん 3本'])
+  })
+  it('別の書き方の常備品が「ある」なら、家にある物になる', () => {
+    const at = (state: StapleState) => build(both, { ...base, staples: [staple('醤油', state)] })
+    expect([show(at('have').listed), show(at('have').home)]).toEqual([[], ['しょうゆ 大さじ3']])
+    expect(show(at('low').listed)).toEqual(['しょうゆ 大さじ3'])
+    const twins = [staple('醤油', 'have'), staple('しょうゆ', 'low')]
+    expect(show(build(both, { ...base, staples: twins }).listed)).toEqual(['しょうゆ 大さじ3'])
+  })
+  it('片方だけチェックした後で組にしても外しても、チェックは変わらない', () => {
+    const sources = { [FIRST]: checked('しょうゆ', 2) }
+    expect(list(both, { ...base, sources })).toEqual(['しょうゆ 大さじ2✓', 'しょうゆ 大さじ1'])
+    expect(list(both, { ...base, sources, groups: [] }).sort()).toEqual(['しょうゆ 大さじ2✓', '醤油 大さじ1'])
+  })
+  it('同じ物には、代表の目安が効く', () => {
+    const potatoes = [material('p1', 'じゃがいも'), material('p2', 'じゃが芋')]
+    const weights = [{ name: 'じゃが芋', unit: '個', grams: 100 }, { name: 'じゃがいも', unit: '個', grams: 150 }]
+    const both = [dish('a', [['p1', num(1, '個')]]), dish('b', [['p2', num(300, 'g')]])]
+    expect(
+      list([week(START, [['a'], ['b']])], { dishes: both, materials: potatoes, weights, groups: [{ names: ['じゃがいも', 'じゃが芋'] }] }),
+    ).toEqual(['じゃがいも 約3個（450g）'])
+  })
+
+  describe('チェックした後で、料理の書き方だけを直す', () => {
+    // 献立の料理は「しょうゆ」に直したが、印は「醤油」のまま
+    const only = [week(START, [['hira']])]
+    const done = (others: string[] = []) => mark({ [itemKey('醤油', '大さじ')]: { bought: 2, done: { at: '1', seen: '', others } } })
+    it('チェックも、買って消したことも、「家にある」も残る', () => {
+      const row = build(only, { ...base, sources: { [FIRST]: checked('醤油', 2) } }).listed
+      expect(show(row)).toEqual(['しょうゆ 大さじ2✓'])
+      // 次に印を変えるときに、今の書き方へ移せるようにする
+      expect(row[0]!.parts[0]!.former).toEqual([itemKey('醤油', '大さじ')])
+      expect(list(only, { ...base, sources: { [FIRST]: done() } })).toEqual([])
+      expect(show(build(only, { ...base, sources: { [FIRST]: mark({}, { [homeKey('醤油')]: 'home' }) } }).home)).toEqual(['しょうゆ 大さじ2'])
+    })
+    it('買っていなかった別の単位は、買う物として残る', () => {
+      const ml = dish('hira', [['soy', num(2, '大さじ')], ['soy', num(50, 'ml')]])
+      expect(list(only, { ...base, dishes: [ml], sources: { [FIRST]: done([itemKey('醤油', 'ml')]) } })).toEqual(['しょうゆ 50ml'])
+    })
+  })
+  it('2つの書き方を1行に直しても、両方のチェックが残る', () => {
+    const three = dish('hira', [['soy', num(3, '大さじ')]])
+    const sources = { [FIRST]: mark({ [itemKey('醤油', '大さじ')]: { checked: 1 }, [itemKey('しょうゆ', '大さじ')]: { checked: 2 } }) }
+    expect(list([week(START, [['hira']])], { ...base, dishes: [three], sources })).toEqual(['しょうゆ 大さじ3✓'])
+  })
+  it('組にする前に片方だけ買って消し、その行を料理から外しても、買っていない分は残る', () => {
+    const only = [week(START, [['hira']])]
+    const sources = { [FIRST]: mark({ [itemKey('醤油', '大さじ')]: { bought: 1, done: { at: '1', seen: '', others: [] } } }) }
+    expect(list(only, { ...base, sources })).toEqual(['しょうゆ 大さじ1'])
+    const bottles = dish('hira', [['soy', num(2, '本')]])
+    expect(list(only, { ...base, dishes: [bottles], sources })).toEqual(['しょうゆ 2本'])
+  })
+  it('両方の書き方が1つの料理にあれば、片方を買って消しても、もう片方は残る', () => {
+    const mixed = dish('hira', [['soy', num(2, '大さじ')], ['kanji', num(1, '大さじ')]])
+    const sources = { [FIRST]: mark({ [itemKey('醤油', '大さじ')]: { bought: 1, done: { at: '1', seen: '', others: [] } } }) }
+    expect(list([week(START, [['hira']])], { ...base, dishes: [mixed], sources })).toEqual(['しょうゆ 大さじ2'])
   })
 })

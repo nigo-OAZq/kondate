@@ -1,5 +1,6 @@
 import { isDishKind } from './kinds'
 import { isLink } from './link'
+import { foldKana } from './sameNames'
 import { itemKey } from './shopping'
 import { STAPLE_STATES } from './staples'
 import { SECTIONS, type AllData } from './types'
@@ -8,10 +9,10 @@ import { isValidDate } from './week'
 const APP = 'kondate'
 /**
  * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにし、
- * 6 で目安の重さ、7 で料理の区分、リンク、メモと、副菜・汁物の候補を追加した。
+ * 6 で目安の重さ、7 で料理の区分、リンク、メモと、副菜・汁物の候補、8 で「同じ物」を追加した。
  * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
  */
-const FORMAT = 7
+const FORMAT = 8
 
 export interface Backup {
   app: typeof APP
@@ -124,6 +125,16 @@ const isWeights = (v: unknown) =>
   isListOf(v, (w) => isFilled(w.name) && isFilled(w.unit) && isAmount(w.grams)) &&
   isUnique(v, 'name')
 
+/** 1つの名前が2つの組に入っていると、何と同じ物か決まらない */
+const isSame = (v: unknown) => {
+  if (!isObject(v) || !Array.isArray(v.answered) || !v.answered.every(isText)) return false
+  const isNames = (names: unknown): names is string[] =>
+    Array.isArray(names) && names.length >= 2 && names.every(isFilled)
+  if (!isListOf(v.groups, (g) => isNames(g.names))) return false
+  const folded = v.groups.flatMap((g) => [...new Set((g.names as string[]).map(foldKana))])
+  return new Set(folded).size === folded.length
+}
+
 const isShopping = (v: unknown) =>
   isObject(v) &&
   isObject(v.sources) &&
@@ -217,7 +228,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    ![1, 2, 3, 4, 5, 6, FORMAT].includes(file.format as number) ||
+    ![1, 2, 3, 4, 5, 6, 7, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||
@@ -227,7 +238,8 @@ export function parseBackup(text: string): Backup {
     !isUnique(data.settings, 'id') ||
     !(data.staples === undefined ? (file.format as number) < 3 : isStaples(data.staples)) ||
     !(data.shopping === undefined ? (file.format as number) < 5 : isShopping(data.shopping)) ||
-    !(data.weights === undefined ? (file.format as number) < 6 : isWeights(data.weights))
+    !(data.weights === undefined ? (file.format as number) < 6 : isWeights(data.weights)) ||
+    !(data.same === undefined ? (file.format as number) < 8 : isSame(data.same))
   ) {
     throw new BackupError('ファイルが壊れているため、読み込めません')
   }

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { normalizeText } from '../domain/dishForm'
+import type { Names } from '../domain/sameNames'
 import { SECTIONS, type Ingredient, type SectionId, type Staple } from '../domain/types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Modal } from './Modal'
@@ -8,19 +9,19 @@ interface Props {
   /** 追加のときは undefined */
   staple: Staple | undefined
   ingredients: Ingredient[]
+  names: Names
   failure: string
   onSubmit(item: Pick<Staple, 'name' | 'amount' | 'section'>, base?: Staple): Promise<void>
   onDelete(id: string): Promise<void>
   onClose(): void
 }
 
-export function StapleDialog({ staple, ingredients, failure, onSubmit, onDelete, onClose }: Props) {
+export function StapleDialog({ staple, ingredients, names, failure, onSubmit, onDelete, onClose }: Props) {
   const [name, setName] = useState(staple?.name ?? '')
   const [amount, setAmount] = useState(staple?.amount ?? '')
   // 自分で選ぶまでは、登録済みの材料と同じ売り場にする
   const [section, setSection] = useState<SectionId | undefined>(staple?.section)
-  const known = ingredients.find((i) => i.name === normalizeText(name))
-  const shownSection = section ?? known?.section ?? 'pantry'
+  const shownSection = section ?? names.sectionOf(name) ?? 'pantry'
   const [nameMissing, setNameMissing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const busy = useRef(false)

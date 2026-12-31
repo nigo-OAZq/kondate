@@ -16,6 +16,7 @@ import {
   type Transaction,
 } from 'firebase/firestore'
 import { normalizeText } from '../domain/dishForm'
+import { answer, groupsWith, namesOf, tidyNames } from '../domain/sameNames'
 import { newId } from '../domain/id'
 import { kindOf } from '../domain/kinds'
 import {
@@ -24,6 +25,7 @@ import {
   homeKey,
   TINY,
   moveInOrder,
+  totalMark,
   type Part,
 } from '../domain/shopping'
 import type {
@@ -35,6 +37,8 @@ import type {
   ExtraItem,
   Ingredient,
   Meal,
+  NameGroup,
+  SameNames,
   SectionId,
   Setting,
   Shopping,
@@ -57,7 +61,7 @@ import {
   weekDates,
 } from '../domain/week'
 import { localLastWeek, type LastWeek } from './lastWeek'
-import { SEED_DISHES, SEED_SECTIONS, SEED_WEIGHTS } from './seed'
+import { SEED_DISHES, SEED_SAME, SEED_SECTIONS, SEED_WEIGHTS } from './seed'
 import {
   STAPLES_ID,
   fromStaplesDoc,
@@ -82,6 +86,7 @@ export interface Data {
   staples: Staple[]
   shopping: Shopping
   weights: Weight[]
+  same: SameNames
   /** 最後に見ていた週。もう終わっていれば undefined */
   lastWeekId: string | undefined
 }
@@ -155,7 +160,7 @@ export interface Repository {
   /** parts は画面に出ている行の中身。そのときの量までをチェックしたことにする */
   setChecked(parts: Part[], checked: boolean): Promise<void>
   /** parts の献立の分だけを「家にある」にする、または戻す */
-  setAtHome(name: string, parts: Part[], atHome: boolean): Promise<void>
+  setAtHome(parts: Part[], atHome: boolean): Promise<void>
   /** 手で足す */
   addExtra(item: Pick<ExtraItem, 'name' | 'amount' | 'section'>): Promise<void>
   setExtraChecked(extraId: string, checked: boolean): Promise<void>
@@ -172,6 +177,14 @@ export interface Repository {
   /** 目安の重さを足す、または直す。base は編集を始めたときの内容 */
   saveWeight(weight: Weight, base?: Weight): Promise<void>
   removeWeight(name: string): Promise<void>
+  /**
+   * 同じ物の組を作る、または直す。先頭が代表。base は編集を始めたときの内容。
+   * ほかの組にある名前が入っていれば、merge のときだけ、その組を丸ごとまとめる
+   */
+  saveGroup(names: string[], base?: NameGroup, merge?: boolean): Promise<void>
+  removeGroup(group: NameGroup): Promise<void>
+  /** 「同じ？」に答える */
+  answerQuestion(id: string, isSame: boolean): Promise<void>
   /** 最後に見ていた週として覚える。終わった週なら何もしない */
   rememberWeek(weekId: string): Promise<void>
   exportAll(): Promise<AllData>
@@ -206,6 +219,8 @@ interface Catalog {
   sectionOrder?: { order: SectionId[]; updatedAt: string }
   /** 目安の重さ。一度も変えていなければなく、最初の値を使う */
   weights?: Weight[]
+  /** 同じ物の組。一度も変えていなければなく、最初の組を使う */
+  same?: SameNames
   /** 買い物リストの印の文書を、読み込みで置き換えたときの番号 */
   shoppingRev?: number
   /**
@@ -357,6 +372,22 @@ const placeholder = ({ id, startDate }: WeekEntry): Week => ({
 const withoutEmpty = (maps: Record<string, object>) =>
   Object.fromEntries(Object.entries(maps).filter(([, map]) => Object.keys(map).length > 0))
 
+const isSameGroup = (a: NameGroup, b: NameGroup) => JSON.stringify(a.names) === JSON.stringify(b.names)
+
+/** 編集を始めた後で相手が変えた組は、上書きしない */
+function withoutGroup({ groups }: SameNames, group: NameGroup): NameGroup[] {
+  if (!groups.some((g) => isSameGroup(g, group))) {
+    throw new PlanError('相手が先にこの組を変更しました。「やめる」で戻り、開き直してください')
+  }
+  return groups.filter((g) => !isSameGroup(g, group))
+}
+
+/** 今の書き方の印に移した後の、前の書き方の印を消す */
+const cleared = (keys: string[]) =>
+  Object.fromEntries(
+    keys.map((key) => [key, { checked: deleteField(), bought: deleteField(), done: deleteField() }]),
+  )
+
 type SourcePatch = Partial<Omit<Exclude<SourcesPatch<FieldValue>[string], FieldValue>, 'until'>>
 
 /** 献立ごとの印の変更を、保存先の形にまとめる。同じ献立の別の材料も、消し合わないようにする */
@@ -368,7 +399,7 @@ function patchOf(parts: Part[], change: (part: Part) => SourcePatch): SourcesPat
     patch[part.sourceId] = {
       until: part.until,
       ...((items || before?.items) && { items: { ...before?.items, ...items } }),
-      ...(home && { home }),
+      ...((home || before?.home) && { home: { ...before?.home, ...home } }),
     }
   }
   return patch
@@ -663,7 +694,7 @@ export async function openRepository(
    * 終わって書き残した週は普段は読まない。要るときは extraWeekId で渡す。
    */
   function write<T extends string | void>(
-    work: (data: Working) => T,
+    work: (data: Working, catalog: Catalog) => T,
     { extraWeekId }: { extraWeekId?: string } = {},
   ): Promise<T> {
     return transact(async (tx, catalog, rev) => {
@@ -687,7 +718,7 @@ export async function openRepository(
         ingredients: new Map(before.ingredients),
         weeks: new Map(before.weeks),
       }
-      const result = work(after)
+      const result = work(after, catalog)
 
       const entries = new Map(catalog.weeks.map((w) => [w.id, w]))
       const next: Catalog = {
@@ -707,10 +738,12 @@ export async function openRepository(
   }
 
   /** 料理を変える。終わった週を先に書き残し、使わなくなった材料は後で消す */
-  function writeDishes<T extends string | void>(work: (data: Working) => T): Promise<T> {
-    return write((data) => {
+  function writeDishes<T extends string | void>(
+    work: (data: Working, catalog: Catalog) => T,
+  ): Promise<T> {
+    return write((data, catalog) => {
       freezeFinishedWeeks(data, getToday())
-      const result = work(data)
+      const result = work(data, catalog)
       // 打ち間違いが候補に残り続けないように、どの料理も使わなくなった材料は消す
       const used = new Set(
         [...data.dishes.values()].flatMap((d) => d.items.map((i) => i.ingredientId)),
@@ -792,6 +825,12 @@ export async function openRepository(
       })
   }
 
+  const changeSame = (change: (same: SameNames) => SameNames) =>
+    transact<void>(async (_tx, catalog) => ({
+      result: undefined,
+      next: { ...catalog, same: change(catalog.same ?? SEED_SAME) },
+    }))
+
   /** その開始日の週を変える。まだなければ作る。週のIDを返す */
   function changeWeekFrom(
     weeks: Map<string, Week>,
@@ -868,12 +907,13 @@ export async function openRepository(
 
   return {
     async load() {
-      const [{ dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS }, weeks, staples, marks] = await Promise.all([
+      const [catalog, weeks, staples, marks] = await Promise.all([
         readCatalog(),
         readWeeks(),
         readStaples(),
         readShoppingDoc(),
       ])
+      const { dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS, same = SEED_SAME } = catalog
       dishes.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
       const lastId = lastWeek.get()?.weekId
       const today = getToday()
@@ -885,12 +925,13 @@ export async function openRepository(
         staples,
         shopping: fromShoppingDoc(marks),
         weights,
+        same,
         lastWeekId: weeks.find((w) => w.id === lastId && !isFinished(w, today))?.id,
       }
     },
 
     saveDish(draft, addTo) {
-      return writeDishes<string | void>(({ dishes, ingredients, weeks }) => {
+      return writeDishes<string | void>(({ dishes, ingredients, weeks }, { same = SEED_SAME }) => {
         const now = new Date().toISOString()
         const current = draft.id === undefined ? undefined : dishes.get(draft.id)
         if (draft.baseUpdatedAt !== undefined && current?.updatedAt !== draft.baseUpdatedAt) {
@@ -898,20 +939,29 @@ export async function openRepository(
             current ? CONFLICT : '相手がこの料理を削除しました。「やめる」で戻ってください',
           )
         }
+        const names = namesOf(same.groups, [...ingredients.values()])
         const byName = new Map([...ingredients.values()].map((i) => [i.name, i]))
+        const seen = new Map(
+          Object.entries(draft.seenSections ?? {}).map(([n, section]) => [names.keyOf(n), section]),
+        )
         const items = draft.items.map((item) => {
           const name = normalizeText(item.name)
           let ingredient = byName.get(name)
-          const chosen = !ingredient || draft.seenSections?.[name] !== item.section
-          if (!ingredient || (chosen && ingredient.section !== item.section)) {
-            ingredient = {
-              id: ingredient?.id ?? newId(),
-              name,
-              section: item.section,
-              updatedAt: now,
-            }
+          const key = names.keyOf(name)
+          const current = names.sectionOf(name)
+          const chosen = current === undefined || seen.get(key) !== item.section
+          const section = chosen ? item.section : current
+          if (!ingredient) {
+            ingredient = { id: newId(), name, section, updatedAt: now }
             byName.set(name, ingredient)
             ingredients.set(ingredient.id, ingredient)
+          }
+          // 売り場は、同じ物の全部の書き方で1つ
+          for (const other of chosen ? [...byName.values()] : []) {
+            if (names.keyOf(other.name) !== key || other.section === section) continue
+            const moved = { ...other, section, updatedAt: now }
+            byName.set(other.name, moved)
+            ingredients.set(other.id, moved)
           }
           return { id: newId(), ingredientId: ingredient.id, quantity: item.quantity }
         })
@@ -1116,32 +1166,37 @@ export async function openRepository(
     async setChecked(parts, checked) {
       const { sources = {} } = await readShoppingDoc()
       return sendSources(
-        patchOf(parts, ({ sourceId, key, need }) => ({
-          items: {
-            [key]: checked
-              ? { checked: need }
-              : {
-                  // 相手が先に消していても、外したほうが後に届いたら、買う物に戻す
-                  checked: deleteField(),
-                  bought: sources[sourceId]?.items?.[key]?.bought ?? deleteField(),
-                  done: deleteField(),
-                },
-          },
-        })),
+        patchOf(parts, ({ sourceId, key, former, need }) => {
+          const bought = totalMark(sources[sourceId]?.items, [key, ...former]).bought || deleteField()
+          return {
+            items: {
+              ...cleared(former),
+              [key]: checked
+                ? { checked: need, ...(former.length > 0 && { bought }) }
+                : // 相手が先に消していても、外したほうが後に届いたら、買う物に戻す
+                  { checked: deleteField(), bought, done: deleteField() },
+            },
+          }
+        }),
       )
     },
 
-    async setAtHome(name, parts, atHome) {
+    async setAtHome(parts, atHome) {
       const { sources = {} } = await readShoppingDoc()
-      const home: SourceMarks['home'] = { [homeKey(name)]: atHome ? 'home' : 'buy' }
       return sendSources(
-        patchOf(parts, ({ sourceId, key, checked }) => {
-          const mark = sources[sourceId]?.items?.[key]
+        patchOf(parts, ({ sourceId, name, key, former, checked }) => {
+          const home: SourceMarks['home'] = { [homeKey(name)]: atHome ? 'home' : 'buy' }
+          const mark = totalMark(sources[sourceId]?.items, [key, ...former])
           // 同じ献立でチェックした後に増えた分だけなら、買った分のチェックは残す
-          const keep = !checked && (mark?.checked ?? 0) > (mark?.bought ?? 0)
+          const keep = !checked && mark.checked > mark.bought
           // 相手のチェックがまだ届いていなくても、後から届いたこちらが効くように、必ず外す
           return atHome && !keep
-            ? { home, items: { [key]: { checked: deleteField() } } }
+            ? {
+                home,
+                items: Object.fromEntries(
+                  [key, ...former].map((k) => [k, { checked: deleteField() }]),
+                ),
+              }
             : { home }
         }),
       )
@@ -1176,9 +1231,12 @@ export async function openRepository(
     async removeChecked({ parts, stapleIds, extraIds }) {
       const { sources = {}, extras = {}, extraChecks = {}, bought = {} } = await readShoppingDoc()
       const at = new Date().toISOString()
-      const markOf = ({ sourceId, key }: Part) => sources[sourceId]?.items?.[key]
+      const markOf = ({ sourceId }: Part, key: string) => sources[sourceId]?.items?.[key]
+      const keysOf = ({ key, former }: Part) => [key, ...former]
       // 押す直前に相手がチェックを外した行は、消さずに残す
-      const removing = parts.filter((p) => markOf(p)?.checked !== undefined)
+      const removing = parts.filter((p) =>
+        keysOf(p).some((k) => markOf(p, k)?.checked !== undefined),
+      )
       const checkedExtras = extraIds.filter((id) => extraChecks[id] !== undefined)
       const pick = <T>(map: Record<string, T>, ids: string[]) =>
         Object.fromEntries(ids.flatMap((id) => (map[id] === undefined ? [] : [[id, map[id]]])))
@@ -1187,7 +1245,7 @@ export async function openRepository(
         extraChecks: pick(extraChecks, checkedExtras),
         bought: pick(bought, stapleIds),
       }
-      const cleared = Object.fromEntries(
+      const clearedOthers = Object.fromEntries(
         Object.entries(before).map(([name, map]) => [
           name,
           Object.fromEntries(Object.keys(map).map((id) => [id, deleteField()])),
@@ -1195,9 +1253,10 @@ export async function openRepository(
       )
       await sendSources(
         patchOf(removing, (part) => {
-          const checked = markOf(part)!.checked!
+          const { checked } = totalMark(sources[part.sourceId]?.items, keysOf(part))
           return {
             items: {
+              ...cleared(part.former),
               [part.key]: {
                 bought: checked,
                 // チェックした後に増えた分がまだ残っていれば、それは買う物として残す
@@ -1206,32 +1265,46 @@ export async function openRepository(
             },
           }
         }),
-        cleared,
+        clearedOthers,
       )
       return () =>
         sendSources(
           patchOf(removing, (part) => ({
-            items: {
-              [part.key]: {
-                bought: markOf(part)!.bought ?? deleteField(),
-                done: markOf(part)!.done ?? deleteField(),
-              },
-            },
+            items: Object.fromEntries(
+              keysOf(part).map((k) => {
+                const { checked, bought, done } = markOf(part, k) ?? {}
+                return [
+                  k,
+                  {
+                    // 相手がその間にチェックを外したら、そのままにする。前の書き方の分は、消した分を戻す
+                    ...(k !== part.key && { checked: checked ?? deleteField() }),
+                    bought: bought ?? deleteField(),
+                    done: done ?? deleteField(),
+                  },
+                ]
+              }),
+            ),
           })),
           before,
         )
     },
 
     async saveStaple(item, base) {
-      const staples = await readStaples()
+      const [staples, { same = SEED_SAME }] = await Promise.all([readStaples(), readCatalog()])
       if (base && !staples.some((s) => s.id === base.id)) {
         throw new PlanError('相手がこの常備品を削除しました。「やめる」で戻ってください')
       }
       const name = normalizeText(item.name)
       const fields = { name, amount: item.amount.trim(), section: item.section }
       // 圏外で同じ名前が2つできていても、名前を変えなければ編集できる
-      if (name !== base?.name && staples.some((s) => s.name === name && s.id !== base?.id)) {
-        throw new PlanError(`「${name}」は、もう登録されています`)
+      const { keyOf } = namesOf(same.groups, [])
+      const twin = staples.find((s) => s.id !== base?.id && keyOf(s.name) === keyOf(name))
+      if (name !== base?.name && twin) {
+        throw new PlanError(
+          twin.name === name
+            ? `「${name}」は、もう登録されています`
+            : `「${name}」と同じ物の「${twin.name}」が、もう登録されています`,
+        )
       }
       const updatedAt = new Date().toISOString()
       if (!base) {
@@ -1298,8 +1371,12 @@ export async function openRepository(
         if (base && !weights.some((w) => w.name === base.name)) {
           throw new PlanError('相手がこの目安を削除したか、名前を変えました。「やめる」で戻ってください')
         }
-        if (weight.name !== base?.name && weights.some((w) => w.name === weight.name)) {
-          throw new PlanError(`「${weight.name}」の目安は、もう登録されています`)
+        const { keyOf } = namesOf((catalog.same ?? SEED_SAME).groups, [])
+        const twin = weights.find(
+          (w) => w.name !== base?.name && keyOf(w.name) === keyOf(weight.name),
+        )
+        if (weight.name !== base?.name && twin) {
+          throw new PlanError(`「${twin.name}」の目安は、もう登録されています`)
         }
         const next = base
           ? weights.map((w) => (w.name === base.name ? weight : w))
@@ -1315,6 +1392,36 @@ export async function openRepository(
       })
     },
 
+    saveGroup(input, base, merge) {
+      return changeSame((same) => {
+        const rest = base ? withoutGroup(same, base) : same.groups
+        const others = groupsWith(rest, input)
+        const other = others[0]
+        if (other && !merge) {
+          const { names } = other
+          throw new PlanError(`別の組（${names.join('、')}）に入っている名前があります`)
+        }
+        const names = tidyNames([...input, ...others.flatMap((g) => g.names)])
+        if (names.length < 2) throw new PlanError('名前を2つ以上入れてください')
+        const kept = rest.filter((g) => !others.includes(g))
+        const place = base ? same.groups.findIndex((g) => isSameGroup(g, base)) : 0
+        kept.splice(place, 0, { names })
+        return { ...same, groups: kept }
+      })
+    },
+
+    removeGroup(group) {
+      return changeSame((same) => ({ ...same, groups: withoutGroup(same, group) }))
+    },
+
+    answerQuestion(id, isSame) {
+      return changeSame((same) => {
+        const next = answer(same, id, isSame)
+        if (!next) throw new PlanError('相手が先に答えたので、もう答えなくて大丈夫です')
+        return next
+      })
+    },
+
     async rememberWeek(weekId) {
       const week = (await readWeeks()).find((w) => w.id === weekId)
       if (week && !isFinished(week, getToday())) {
@@ -1323,21 +1430,22 @@ export async function openRepository(
     },
 
     async exportAll() {
-      const [{ dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS }, weeks, staples, marks] = await Promise.all([
+      const [catalog, weeks, staples, marks] = await Promise.all([
         readCatalog(),
         readWeeks(),
         readStaples(),
         readShoppingDoc(),
       ])
+      const { dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS, same = SEED_SAME } = catalog
       const last = lastWeek.get()
       const settings: Setting[] = []
       if (sectionOrder) settings.push({ id: 'sectionOrder', ...sectionOrder })
       if (last) settings.push({ id: 'lastWeek', ...last })
       const shopping = fromShoppingDoc(marks)
-      return { dishes, ingredients, weeks, settings, staples, shopping, weights }
+      return { dishes, ingredients, weeks, settings, staples, shopping, weights, same }
     },
 
-    async replaceAll({ dishes, ingredients, weeks, settings, staples, shopping, weights }) {
+    async replaceAll({ dishes, ingredients, weeks, settings, staples, shopping, weights, same }) {
       const order = settings.find((s) => s.id === 'sectionOrder')
       const last = settings.find((s) => s.id === 'lastWeek')
       const now = new Date().toISOString()
@@ -1358,6 +1466,8 @@ export async function openRepository(
         // 目安に対応する前のファイルなら、今の目安をそのまま残す
         const current = weights ?? old.weights
         if (current) next.weights = current
+        const currentSame = same ?? old.same
+        if (currentSame) next.same = currentSame
         if (order) next.sectionOrder = { order: order.order, updatedAt: order.updatedAt }
         return { result: undefined, next }
       })

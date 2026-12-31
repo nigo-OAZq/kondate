@@ -163,7 +163,7 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
                     aria-label={`${row.name}は家にある`}
                     onClick={() =>
                       void run(() =>
-                        repository.setAtHome(row.name, partsToSetAside(row, listed), true),
+                        repository.setAtHome(partsToSetAside(row, listed), true),
                       )
                     }
                   >
@@ -240,7 +240,6 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
                     onClick={() =>
                       void run(() =>
                         repository.setAtHome(
-                          name,
                           same.flatMap((r) => r.parts),
                           false,
                         ),

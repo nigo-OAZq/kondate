@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Data, MealSlot, Repository } from '../data/repository'
+import { namesOf, questionsOf, type Question } from '../domain/sameNames'
 import type { ReadRecipe, RecipeSource } from '../domain/recipe'
 import type { Dish } from '../domain/types'
 import { formatDate, hasJustFinished, initialWeek, isPlanned, localToday } from '../domain/week'
 import { DishForm } from './DishForm'
 import { DishList } from './DishList'
 import { Icon } from './Icon'
+import { QuestionDialog } from './QuestionDialog'
 import { SettingsView } from './SettingsView'
 import { StaplesView } from './StaplesView'
 import { SyncNotice } from './SyncNotice'
@@ -47,6 +49,8 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
   const [selection, setSelection] = useState<Selection>()
   // 見ている週が終わって次へ進んだ回数。画面を作り直し、前の週のダイアログを閉じるために使う
   const [advanced, setAdvanced] = useState(0)
+  // 保存した直後に聞く「同じ？」。先頭から1つずつ出す
+  const [questions, setQuestions] = useState<Question[]>([])
   const [iosBrowser] = useState(isIosBrowser)
   const latest = useRef<{ today?: string; selection?: Selection }>({})
 
@@ -149,6 +153,16 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
     if (next.kind === 'week') repository.rememberWeek(next.id).catch(console.error)
   }
 
+  /** 読み直し、今の保存で新しく出てきた「同じ？」だけを聞く。圏外では答えられないので、設定に並べておく */
+  const reloadAndAsk = async () => {
+    const open = ({ same, ingredients, staples }: Data) =>
+      questionsOf(same, [...ingredients, ...staples].map((i) => i.name))
+    const before = new Set(open(data).map((q) => q.id))
+    await reload()
+    if (repository.status().offline) return
+    setQuestions(open(await repository.load()).filter((q) => !before.has(q.id)))
+  }
+
   if (view.name === 'form') {
     const { dish, addTo, back } = view
     return (
@@ -158,6 +172,7 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
           dish={dish}
           initialKind={addTo?.candidate ? 'side' : 'main'}
           ingredients={data.ingredients}
+          names={namesOf(data.same.groups, data.ingredients)}
           planned={!!dish && isPlanned(dish.id, data.weeks, today)}
           note={
             addTo &&
@@ -166,7 +181,7 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
           onRead={dish ? undefined : onRead}
           onSave={async (draft) => {
             const weekId = await repository.saveDish(draft, addTo)
-            await reload()
+            await reloadAndAsk()
             if (weekId) selectWeek({ kind: 'week', id: weekId })
             setView(back)
           }}
@@ -217,7 +232,7 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
         <ShoppingView data={data} today={today} repository={repository} onChanged={reload} />
       )}
       {view.name === 'staples' && (
-        <StaplesView data={data} repository={repository} onChanged={reload} />
+        <StaplesView data={data} repository={repository} onChanged={reload} onSaved={reloadAndAsk} />
       )}
       {view.name === 'dishes' && (
         <DishList
@@ -238,6 +253,21 @@ export function App({ repository: opening, onLogOut, onRead }: Props) {
             latest.current.today = undefined
             select(undefined)
             return reload()
+          }}
+        />
+      )}
+      {questions[0] && (
+        <QuestionDialog
+          key={questions[0].id}
+          question={questions[0]}
+          onLater={() => setQuestions(questions.slice(1))}
+          onAnswer={async (isSame) => {
+            await repository.answerQuestion(questions[0]!.id, isSame)
+            await reload()
+            // 答えによっては、残りを聞く必要がなくなる
+            const { same } = await repository.load()
+            const left = new Set(questionsOf(same, questions.flatMap((q) => q.names)).map((q) => q.id))
+            setQuestions(questions.slice(1).filter((q) => left.has(q.id)))
           }}
         />
       )}

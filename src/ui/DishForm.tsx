@@ -21,6 +21,7 @@ import {
 import { DISH_KINDS, kindOf } from '../domain/kinds'
 import { youtubeVideo } from '../domain/link'
 import { ReadError, describeServings, toRows, type ReadRecipe, type RecipeSource } from '../domain/recipe'
+import type { Names } from '../domain/sameNames'
 import { ConfirmDialog } from './ConfirmDialog'
 
 const UNITS = ['個', '本', '枚', 'g', 'ml', '大さじ', '小さじ', '丁', '束', '袋', 'パック', '切れ', 'かけ', '玉', '箱', '缶']
@@ -31,6 +32,7 @@ interface Props {
   /** 新しい料理に、最初から付けておく区分 */
   initialKind: DishKind
   ingredients: Ingredient[]
+  names: Names
   /** 今の週か先の週の、献立か作り置き、候補で使っているか */
   planned: boolean
   /** 見出しの下に出す案内 */
@@ -55,6 +57,7 @@ function toFormValues(
   dish: Dish | undefined,
   initialKind: DishKind,
   ingredients: Ingredient[],
+  names: Names,
 ): FormValues {
   if (!dish) return { name: '', kind: initialKind, rows: [emptyRow()], url: '', memo: '' }
   const byId = new Map(ingredients.map((i) => [i.id, i]))
@@ -65,7 +68,7 @@ function toFormValues(
     memo: dish.memo ?? '',
     rows: dish.items.map((item) => {
       const ingredient = byId.get(item.ingredientId)
-      const section = ingredient?.section ?? 'other'
+      const section = (ingredient && names.sectionOf(ingredient.name)) ?? 'other'
       const { quantity } = item
       return {
         key: item.id,
@@ -83,6 +86,7 @@ export function DishForm({
   dish,
   initialKind,
   ingredients,
+  names,
   planned,
   note,
   onRead,
@@ -90,9 +94,9 @@ export function DishForm({
   onDelete,
   onCancel,
 }: Props) {
-  const [initial] = useState(() => toFormValues(dish, initialKind, ingredients))
+  const [initial] = useState(() => toFormValues(dish, initialKind, ingredients, names))
   const [seenSections] = useState(() =>
-    Object.fromEntries(ingredients.map((i) => [i.name, i.section])),
+    Object.fromEntries(ingredients.map((i) => [i.name, names.sectionOf(i.name) ?? i.section])),
   )
   const [values, setValues] = useState(initial)
   const [errors, setErrors] = useState<FormErrors>({ rows: {} })
@@ -121,7 +125,7 @@ export function DishForm({
         ...v,
         name: recipe.name,
         kind: recipe.kind ?? v.kind,
-        rows: toRows(recipe, ingredients),
+        rows: toRows(recipe, names),
       }))
       setErrors({ rows: {} })
       setFailure('')
@@ -304,7 +308,7 @@ export function DishForm({
                       aria-invalid={!!rowErrors?.name}
                       onChange={(e) => {
                         const name = e.target.value
-                        setRows((rows) => renameRow(rows, row.key, name, ingredients))
+                        setRows((rows) => renameRow(rows, row.key, name, names))
                       }}
                     />
                   </label>
@@ -345,7 +349,7 @@ export function DishForm({
                       aria-label={`${label}の売り場`}
                       onChange={(e) => {
                         const section = e.target.value as SectionId
-                        setRows((rows) => changeSection(rows, row.key, section))
+                        setRows((rows) => changeSection(rows, row.key, section, names))
                       }}
                     >
                       {SECTIONS.map((s) => (

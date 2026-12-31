@@ -9,6 +9,7 @@ import {
   renameRow,
   type FormRow,
 } from './dishForm'
+import { namesOf } from './sameNames'
 
 const row = (patch: Partial<FormRow>): FormRow => ({
   key: 'a',
@@ -93,23 +94,23 @@ describe('売り場の共有（入力中）', () => {
   const tofu = { id: 'i', name: '豆腐', section: 'tofu' as const, updatedAt: '' }
 
   it('登録済みの材料名を入れると、その売り場になる', () => {
-    expect(renameRow([row({})], 'a', ' 豆腐', [tofu])[0]).toMatchObject({ section: 'tofu' })
+    expect(renameRow([row({})], 'a', ' 豆腐', namesOf([], [tofu]))[0]).toMatchObject({ section: 'tofu' })
   })
   it('知らない材料名なら、売り場はそのまま', () => {
-    expect(renameRow([row({})], 'a', 'なす', [tofu])[0]).toMatchObject({ section: 'produce' })
+    expect(renameRow([row({})], 'a', 'なす', namesOf([], [tofu]))[0]).toMatchObject({ section: 'produce' })
   })
   it('入力途中で登録済みの名前を通っても、選んだ売り場に戻る', () => {
     const ham = { id: 'h', name: 'ハム', section: 'meat' as const, updatedAt: '' }
-    let rows = changeSection([row({ name: '' })], 'a', 'frozen')
+    let rows = changeSection([row({ name: '' })], 'a', 'frozen', namesOf([], []))
     const seen = ['ハ', 'ハム', 'ハムカ', 'ハムカツ'].map((name) => {
-      rows = renameRow(rows, 'a', name, [ham])
+      rows = renameRow(rows, 'a', name, namesOf([], [ham]))
       return rows[0]!.section
     })
     expect(seen).toEqual(['frozen', 'meat', 'frozen', 'frozen'])
   })
   it('同じ材料が2行あれば、売り場は両方変わる', () => {
     const rows = [row({}), row({ key: 'b', unit: 'g' }), row({ key: 'c', name: '卵' })]
-    expect(changeSection(rows, 'b', 'other').map((r) => r.section)).toEqual([
+    expect(changeSection(rows, 'b', 'other', namesOf([], [])).map((r) => r.section)).toEqual([
       'other',
       'other',
       'produce',
@@ -117,7 +118,7 @@ describe('売り場の共有（入力中）', () => {
   })
   it('登録済みの売り場より、入力中の別の行で変えた売り場を優先する', () => {
     const rows = [row({ name: '豆腐', section: 'other' }), row({ key: 'b', name: '' })]
-    expect(renameRow(rows, 'b', '豆腐', [tofu])[1]).toMatchObject({ section: 'other' })
+    expect(renameRow(rows, 'b', '豆腐', namesOf([], [tofu]))[1]).toMatchObject({ section: 'other' })
   })
 })
 

@@ -190,6 +190,18 @@ export interface Weight {
   grams: number
 }
 
+/** 書き方は違うが、同じ物として扱う材料名の組。先頭が代表。1つの名前は1つの組にだけ入る */
+export interface NameGroup {
+  names: string[]
+}
+
+/** 2人で共有する「同じ物」 */
+export interface SameNames {
+  groups: NameGroup[]
+  /** もう答えた「同じ？」。Question の id */
+  answered: string[]
+}
+
 /** 保存している全データ。書き出しと読み込みで使う */
 export interface AllData {
   dishes: Dish[]
@@ -202,6 +214,8 @@ export interface AllData {
   shopping?: Shopping
   /** 目安の重さに対応する前に書き出したファイルにはない */
   weights?: Weight[]
+  /** 「同じ物」に対応する前に書き出したファイルにはない */
+  same?: SameNames
 }
 
 /** 保存前の料理。材料はIDではなく名前で持つ。 */

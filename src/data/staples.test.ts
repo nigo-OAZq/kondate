@@ -161,9 +161,9 @@ describe('買い物リストとのつながり', () => {
     const read = () => readList(husband, TODAY)
     const { list, homeList, home } = await read()
     expect([list, homeList]).toEqual([[], ['卵 2個']])
-    await husband.setAtHome('卵', home[0]!.parts, false)
+    await husband.setAtHome(home[0]!.parts, false)
     expect((await read()).list).toEqual(['卵 2個'])
-    await husband.setAtHome('卵', (await read()).listed[0]!.parts, true)
+    await husband.setAtHome((await read()).listed[0]!.parts, true)
     expect((await read()).homeList).toEqual(['卵 2個'])
   })
   it('圏外で変えた物が、電波が戻ると相手に届く', async () => {

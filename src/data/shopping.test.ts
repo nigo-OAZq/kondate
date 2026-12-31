@@ -223,7 +223,7 @@ describe('圏外の操作が、相手の操作の後に届いたとき', () => {
   })
   it('「家にある」が後なら、チェックより「家にある」が効く', async () => {
     const { list, homeList } = await late(
-      async () => repo.setAtHome('テスト芋', (await row(repo, 'テスト芋')).parts, true),
+      async () => repo.setAtHome((await row(repo, 'テスト芋')).parts, true),
       async () => wife.setChecked((await row(wife, 'テスト芋')).parts, true),
     )
     expect([list, homeList]).toEqual([['テスト塩 適量'], ['テスト芋 1個']])
@@ -275,7 +275,7 @@ describe('リストの作り直し', () => {
     const id = await repo.addMeal(START, START, small.id)
     await check('テスト芋')
     const row = (await read()).listed.find((r) => r.name === 'テスト塩')!
-    await repo.setAtHome('テスト塩', row.parts, true)
+    await repo.setAtHome(row.parts, true)
     await repo.changeStartDate(id, '2026-12-26')
     const after = await read()
     expect([after.list, after.homeList]).toEqual([['テスト芋 1個✓'], ['テスト塩 適量']])
@@ -315,17 +315,17 @@ describe('リストの作り直し', () => {
 describe('「家にある」と、手で足した物', () => {
   it('「家にある」は、後から足した献立の分には効かず、元に戻せる', async () => {
     await repo.addMeal(START, START, small.id)
-    await repo.setAtHome('テスト芋', (await read()).listed[0]!.parts, true)
+    await repo.setAtHome((await read()).listed[0]!.parts, true)
     await repo.addMeal(START, MONDAY, large.id)
     const { list, homeList, home } = await read()
     expect([list, homeList]).toEqual([['テスト芋 2個', 'テスト塩 適量'], ['テスト芋 1個']])
-    await repo.setAtHome('テスト芋', home[0]!.parts, false)
+    await repo.setAtHome(home[0]!.parts, false)
     expect((await read()).list).toEqual(['テスト芋 3個', 'テスト塩 適量'])
   })
   it('チェックした行で押すと、チェックが外れて「家にある」に移る', async () => {
     await repo.addMeal(START, START, small.id)
     await check('テスト芋')
-    await repo.setAtHome('テスト芋', (await read()).listed[0]!.parts, true)
+    await repo.setAtHome((await read()).listed[0]!.parts, true)
     const { list, homeList } = await read()
     expect([list, homeList]).toEqual([['テスト塩 適量'], ['テスト芋 1個']])
   })

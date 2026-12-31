@@ -859,6 +859,7 @@ button.meal-name .made-in {
 
 .weights button {
   display: flex;
+  width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 8px;
@@ -872,6 +873,46 @@ button.meal-name .made-in {
 
 .weights .shop-name {
   font-weight: 600;
+}
+
+/* 「同じ物」の名前の一覧。丸の印が、代表の名前 */
+.same-names li {
+  align-items: center;
+  padding: 0;
+}
+
+.same-names label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.same-names input {
+  flex: none;
+  width: 22px;
+  min-height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.same-names .remove {
+  flex: none;
+  width: 44px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.add-name {
+  display: flex;
+  gap: 8px;
+}
+
+.add-name button {
+  flex: none;
 }
 
 /* 期間の説明と、絞り込みのボタン */
@@ -1064,6 +1105,13 @@ main:has(.undo) {
   margin-right: auto;
   background: transparent;
   color: var(--danger);
+}
+
+/* 「同じ？」の「後で」 */
+.later {
+  margin-right: auto;
+  background: transparent;
+  color: var(--muted);
 }
 
 /* 「ある」「少ない」「なくなった」の切り替え */

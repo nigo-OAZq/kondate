@@ -1,7 +1,8 @@
 import { formatQuantity, normalizeText, type FormRow } from './dishForm'
 import { newId } from './id'
 import { isDishKind } from './kinds'
-import { SECTIONS, type DishKind, type Ingredient, type SectionId } from './types'
+import type { Names } from './sameNames'
+import { SECTIONS, type DishKind, type SectionId } from './types'
 
 /** 読み取る元。スクショか、youtubeVideo でそろえたYouTubeのリンク */
 export type RecipeSource = { images: File[] } | { video: string }
@@ -68,14 +69,14 @@ export function parseReadRecipe(text: string): ReadRecipe | undefined {
   }
 }
 
-/** 登録画面に入れる行。2人分に計算し直し、登録済みの材料なら売り場を合わせる */
-export function toRows({ servings, items }: ReadRecipe, ingredients: Ingredient[]): FormRow[] {
+/** 登録画面に入れる行。2人分に計算し直し、登録済みの材料と同じ物なら売り場を合わせる */
+export function toRows({ servings, items }: ReadRecipe, names: Names): FormRow[] {
   const scale = servings === null ? 1 : TARGET_SERVINGS / servings
-  const sections = new Map(ingredients.map((i) => [i.name, i.section]))
+  const sections = new Map<string, SectionId>()
   return items.map(({ name, amount, unit, words, section: guessed }) => {
     // 同じ材料が2回出てきたら、売り場を先に出たほうにそろえる
-    const section = sections.get(name) ?? guessed
-    sections.set(name, section)
+    const section = sections.get(names.keyOf(name)) ?? names.sectionOf(name) ?? guessed
+    sections.set(names.keyOf(name), section)
     const row = { key: newId(), name, section, chosenSection: section }
     if (amount === null) {
       // 数字の入った言葉は合算から漏れるので、登録画面で断られる。「適量」にしておく

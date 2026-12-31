@@ -3,6 +3,7 @@ import { PlanError, type Data, type Repository } from '../data/repository'
 import { BackupError, parseBackup, toBackupText, type Backup } from '../domain/backup'
 import { localToday } from '../domain/week'
 import { ConfirmDialog } from './ConfirmDialog'
+import { SameSection } from './SameSection'
 import { WeightSection } from './WeightSection'
 import { handOver, offlineReady } from './device'
 
@@ -125,6 +126,7 @@ export function SettingsView({ data, repository, onChanged, onReplaced, onLogOut
         </p>
       )}
 
+      <SameSection data={data} repository={repository} onChanged={onChanged} />
       <WeightSection data={data} repository={repository} onChanged={onChanged} />
 
       <section className="setting">
@@ -204,7 +206,7 @@ export function SettingsView({ data, repository, onChanged, onReplaced, onLogOut
 
       {incoming && (
         <ConfirmDialog
-          message={`2人で共有しているデータ（${describe(data)}）を消して、${new Date(incoming.exportedAt).toLocaleString('ja-JP')}に書き出したデータ（${describe(incoming.data)}）に置き換えますか？ 相手の画面も置き換わります。${incoming.data.staples ? '' : 'このファイルには常備品がないので、今の常備品はそのまま残ります。'}${incoming.data.weights ? '' : 'このファイルには材料の目安がないので、今の目安はそのまま残ります。'}元には戻せません。`}
+          message={`2人で共有しているデータ（${describe(data)}）を消して、${new Date(incoming.exportedAt).toLocaleString('ja-JP')}に書き出したデータ（${describe(incoming.data)}）に置き換えますか？ 相手の画面も置き換わります。${incoming.data.staples ? '' : 'このファイルには常備品がないので、今の常備品はそのまま残ります。'}${incoming.data.weights ? '' : 'このファイルには材料の目安がないので、今の目安はそのまま残ります。'}${incoming.data.same ? '' : 'このファイルには「同じ物」がないので、今の組はそのまま残ります。'}元には戻せません。`}
           confirmLabel="置き換える"
           onClose={() => setIncoming(undefined)}
           onConfirm={() => void replace(incoming)}

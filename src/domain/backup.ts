@@ -94,7 +94,12 @@ const isGoods = (v: Fields) =>
 const isStaples = (v: unknown) =>
   isListOf(
     v,
-    (s) => isGoods(s) && STAPLE_STATES.some(({ id }) => id === s.state) && isText(s.updatedAt),
+    (s) =>
+      isGoods(s) &&
+      STAPLE_STATES.some(({ id }) => id === s.state) &&
+      isText(s.updatedAt) &&
+      // 知らない見出しは自動として扱うので、読み込みは止めない
+      (s.heading === undefined || isText(s.heading)),
   ) && isUnique(v, 'id')
 
 const isMark = (v: unknown) =>

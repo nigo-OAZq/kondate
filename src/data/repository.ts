@@ -166,8 +166,8 @@ export interface Repository {
   removeExtra(extraId: string): Promise<void>
   /** チェックした行をリストから消す。戻り値を呼ぶと、消した行だけを元に戻す */
   removeChecked(rows: CheckedRows): Promise<() => Promise<void>>
-  /** base は編集を始めたときの内容。なければ追加する。同じ名前の物は2つ登録できない */
-  saveStaple(item: Pick<Staple, 'name' | 'amount' | 'section'>, base?: Staple): Promise<void>
+  /** base は編集を始めたときの内容。なければ追加する。同じ名前の物は2つ登録できない。heading を省くと自動 */
+  saveStaple(item: Pick<Staple, 'name' | 'amount' | 'section' | 'heading'>, base?: Staple): Promise<void>
   setStapleState(id: string, state: StapleState): Promise<void>
   removeStaple(id: string): Promise<void>
   /** 買い物リストで常備品を買ったことにする、または戻す。常備品の状態も一緒に変わる */
@@ -1292,6 +1292,7 @@ export async function openRepository(
       }
       const name = normalizeText(item.name)
       const fields = { name, amount: item.amount.trim(), section: item.section }
+      const { heading } = item
       // 圏外で同じ名前が2つできていても、名前を変えなければ編集できる
       const { keyOf } = namesOf(same.groups, [])
       const twin = staples.find((s) => s.id !== base?.id && keyOf(s.name) === keyOf(name))
@@ -1306,15 +1307,16 @@ export async function openRepository(
       if (!base) {
         const id = newId()
         sendStaples({
-          items: { [id]: { id, ...fields, updatedAt, order: nextOrder() } },
+          items: { [id]: { id, ...fields, ...(heading && { heading }), updatedAt, order: nextOrder() } },
           states: { [id]: 'have' },
         })
         return
       }
       // 開いている間に相手が直した所を戻さないように、変えた項目だけを送る
-      const changed = Object.entries(fields).filter(
+      const changed: [string, unknown][] = Object.entries(fields).filter(
         ([key, value]) => base[key as keyof typeof fields] !== value,
       )
+      if (base.heading !== heading) changed.push(['heading', heading ?? deleteField()])
       if (changed.length === 0) return
       sendStaples({ items: { [base.id]: { ...Object.fromEntries(changed), updatedAt } } })
     },

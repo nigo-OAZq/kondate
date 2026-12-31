@@ -111,6 +111,8 @@ export interface Staple {
   /** 買う量。「1袋」など自由に書く。空でもよい */
   amount: string
   section: SectionId
+  /** 常備品タブの見出しを自分で選んだときだけ持つ。分類のIDか、売り場の見出しに入れる 'section' */
+  heading?: string
   state: StapleState
   updatedAt: string
 }

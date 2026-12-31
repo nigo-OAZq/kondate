@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { normalizeText } from '../domain/dishForm'
 import type { Names } from '../domain/sameNames'
+import { STAPLE_GROUPS, headingFinder, headingLabel, isStapleGroup } from '../domain/stapleHeadings'
 import { SECTIONS, type Ingredient, type SectionId, type Staple } from '../domain/types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Modal } from './Modal'
@@ -11,7 +12,7 @@ interface Props {
   ingredients: Ingredient[]
   names: Names
   failure: string
-  onSubmit(item: Pick<Staple, 'name' | 'amount' | 'section'>, base?: Staple): Promise<void>
+  onSubmit(item: Pick<Staple, 'name' | 'amount' | 'section' | 'heading'>, base?: Staple): Promise<void>
   onDelete(id: string): Promise<void>
   onClose(): void
 }
@@ -22,6 +23,10 @@ export function StapleDialog({ staple, ingredients, names, failure, onSubmit, on
   // 自分で選ぶまでは、登録済みの材料と同じ売り場にする
   const [section, setSection] = useState<SectionId | undefined>(staple?.section)
   const shownSection = section ?? names.sectionOf(name) ?? 'pantry'
+  // 知らない見出しは「自動」と出すが、選び直すまでは消さない
+  const [heading, setHeading] = useState(staple?.heading)
+  const shownHeading = heading === 'section' || isStapleGroup(heading) ? heading : ''
+  const autoHeading = headingFinder(names.keyOf)({ name, section: shownSection })
   const [nameMissing, setNameMissing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const busy = useRef(false)
@@ -41,7 +46,7 @@ export function StapleDialog({ staple, ingredients, names, failure, onSubmit, on
           // 二度押しで2つ入らないようにする
           if (busy.current) return
           busy.current = true
-          await onSubmit({ name, amount, section: shownSection }, staple)
+          await onSubmit({ name, amount, section: shownSection, heading }, staple)
           busy.current = false
         }}
       >
@@ -81,6 +86,18 @@ export function StapleDialog({ staple, ingredients, names, failure, onSubmit, on
                 {s.label}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>常備品タブの見出し</span>
+          <select value={shownHeading} onChange={(e) => setHeading(e.target.value || undefined)}>
+            <option value="">自動（{headingLabel(autoHeading)}）</option>
+            {STAPLE_GROUPS.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.label}
+              </option>
+            ))}
+            <option value="section">売り場と同じ（{headingLabel(shownSection)}）</option>
           </select>
         </label>
         {failure && (

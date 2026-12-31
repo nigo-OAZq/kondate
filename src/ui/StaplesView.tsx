@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { PlanError, type Data, type Repository } from '../data/repository'
 import { namesOf } from '../domain/sameNames'
 import { searcher } from '../domain/search'
+import { headingFinder, headingLabel, headingsIn } from '../domain/stapleHeadings'
 import { STAPLE_STATES, needsBuying } from '../domain/staples'
-import { SECTIONS, type Staple } from '../domain/types'
+import type { Staple } from '../domain/types'
 import { NotFound, SearchBox } from './SearchBox'
 import { StapleDialog } from './StapleDialog'
 
@@ -15,8 +16,6 @@ interface Props {
   onSaved(): Promise<void>
 }
 
-const LABELS = new Map(SECTIONS.map((s) => [s.id, s.label]))
-
 export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
   const [editing, setEditing] = useState<Staple | 'new'>()
   const [failure, setFailure] = useState('')
@@ -24,6 +23,8 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
   const [query, setQuery] = useState('')
   const matches = searcher(query, data.same.groups)
   const found = staples.filter((s) => matches([s.name]))
+  const names = namesOf(data.same.groups, data.ingredients)
+  const headingOf = headingFinder(names.keyOf)
   const short = staples.filter(needsBuying).length
 
   const run = async (action: () => Promise<void>, after = onChanged) => {
@@ -71,12 +72,12 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
         </>
       )}
 
-      {data.sectionOrder.map((section) => {
-        const items = found.filter((s) => s.section === section)
+      {headingsIn(data.sectionOrder).map((heading) => {
+        const items = found.filter((s) => headingOf(s) === heading)
         if (items.length === 0) return null
         return (
-          <section key={section} className="shop-section">
-            <h3>{LABELS.get(section)}</h3>
+          <section key={heading} className="shop-section">
+            <h3>{headingLabel(heading)}</h3>
             <ul>
               {items.map((staple) => (
                 <li key={staple.id} className="staple">
@@ -114,7 +115,7 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
         <StapleDialog
           staple={editing === 'new' ? undefined : editing}
           ingredients={data.ingredients}
-          names={namesOf(data.same.groups, data.ingredients)}
+          names={names}
           failure={failure}
           onClose={close}
           onSubmit={async (item, base) => {

@@ -1,5 +1,6 @@
 import { disableNetwork, doc, enableNetwork, setDoc } from 'firebase/firestore'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { parseBackup, toBackupText } from '../domain/backup'
 import { stapleRows } from '../domain/staples'
 import { openRepository, type Repository } from './repository'
 import { readList } from './testList'
@@ -94,6 +95,31 @@ describe('常備品の登録', () => {
 })
 
 describe('圏外や同時の編集', () => {
+  it('圏外で選んだ見出しが相手に届き、相手が直した量も残る。「自動」に戻すと消える', async () => {
+    const egg = (await find(husband, '卵'))!
+    await disableNetwork(db)
+    await husband.saveStaple({ ...egg, heading: 'dry' }, egg)
+    await wife.saveStaple({ ...egg, amount: '1パック' }, egg)
+    await enableNetwork(db)
+    for (const repo of [husband, wife]) {
+      await expect.poll(() => find(repo, '卵')).toMatchObject({ amount: '1パック', heading: 'dry' })
+    }
+    const chosen = (await find(wife, '卵'))!
+    await wife.saveStaple({ ...chosen, heading: undefined }, chosen)
+    await expect.poll(async () => 'heading' in (await find(husband, '卵'))!).toBe(false)
+  })
+  it('見出しは追加のときも選べて、書き出して読み込んでも残る。見出しのないファイルも読める', async () => {
+    await husband.saveStaple({ name: 'はちみつ', amount: '', section: 'pantry', heading: 'sauce' })
+    const { data } = parseBackup(toBackupText(await husband.exportAll()))
+    const { id, ...item } = (await find(husband, 'はちみつ'))!
+    await husband.removeStaple(id)
+    await expect.poll(() => husband.status().unsent).toBe(false)
+    await husband.replaceAll(data)
+    await expect.poll(() => find(husband, 'はちみつ')).toEqual({ id, ...item })
+    const old = data.staples!.map(({ heading: _heading, ...s }) => s)
+    await husband.replaceAll(parseBackup(toBackupText({ ...data, staples: old })).data)
+    await expect.poll(async () => (await husband.load()).staples).toEqual(old)
+  })
   it('圏外で編集した物を相手が消していたら、復活しない', async () => {
     const egg = (await find(husband, '卵'))!
     await disableNetwork(db)

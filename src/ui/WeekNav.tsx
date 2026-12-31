@@ -1,48 +1,40 @@
-import type { ReactNode } from 'react'
-import type { Week } from '../domain/types'
-import { defaultStartDate, formatDate, weekEnd } from '../domain/week'
+import { formatDate, weekEnd } from '../domain/week'
 import type { SelectedWeek } from './useSelectedWeek'
 
 interface Props {
   week: SelectedWeek
-  weeks: Week[]
-  today: string
-  /** 期間の右に置くボタン */
-  action?: ReactNode
+  /** 期間を押したとき */
+  onOpen(): void
 }
 
-export function WeekNav({ week, weeks, today, action }: Props) {
-  const { saved, startDate, finished, previous, next, select } = week
+export function WeekNav({ week, onOpen }: Props) {
+  const { startDate, finished, previous, next, select } = week
+  const period = `${formatDate(startDate)}〜${formatDate(weekEnd(startDate))}`
   return (
     <>
       <nav className="week-nav" aria-label="週の切り替え">
         <button
           type="button"
+          aria-label="前の週"
           disabled={!previous}
           onClick={() => previous && select({ kind: 'week', id: previous.id })}
         >
-          前の週
+          ‹
         </button>
-        {next ? (
-          <button type="button" onClick={() => select({ kind: 'week', id: next.id })}>
-            次の週
+        <h1>
+          <button type="button" aria-label={`${period}の献立。週の操作を開く`} onClick={onOpen}>
+            {period}
           </button>
-        ) : (
-          <button
-            type="button"
-            disabled={!saved}
-            onClick={() => select({ kind: 'new', startDate: defaultStartDate(weeks, today) })}
-          >
-            新しい週
-          </button>
-        )}
+        </h1>
+        <button
+          type="button"
+          aria-label="次の週"
+          disabled={!next}
+          onClick={() => next && select({ kind: 'week', id: next.id })}
+        >
+          ›
+        </button>
       </nav>
-      <div className="week-head">
-        <h2>
-          {formatDate(startDate)}〜{formatDate(weekEnd(startDate))}
-        </h2>
-        {action}
-      </div>
       {finished && <p className="hint">終わった週です。見るだけで、変更はできません。</p>}
     </>
   )

@@ -1,3 +1,34 @@
+/* 文字は外から読み込まない。入れる字は scripts/subset-font.py で選んでいる */
+@font-face {
+  font-family: 'Zen Maru Gothic';
+  font-weight: 500;
+  font-display: swap;
+  src: url('./fonts/zen-maru-gothic-500.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Zen Maru Gothic';
+  font-weight: 500;
+  font-display: swap;
+  src: url('./fonts/zen-maru-gothic-latin-500.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+2039-203A;
+}
+
+@font-face {
+  font-family: 'Zen Maru Gothic';
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/zen-maru-gothic-700.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Zen Maru Gothic';
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/zen-maru-gothic-latin-700.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+2039-203A;
+}
+
 /*
  * 「あたたかい食卓」。クリーム色の地に、丸い紙のカードを並べる。
  * れんが色（accent）は、主なボタン、今いる場所、チェックだけに使う。
@@ -25,7 +56,8 @@
   background:
     repeating-linear-gradient(0deg, rgb(214 184 150 / 14%) 0 1px, transparent 1px 7px),
     repeating-linear-gradient(90deg, rgb(214 184 150 / 14%) 0 1px, transparent 1px 7px), var(--bg);
-  font-family: 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', system-ui, sans-serif;
+  font-family: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', system-ui, sans-serif;
+  font-weight: 500;
   line-height: 1.6;
   color-scheme: light;
   -webkit-tap-highlight-color: transparent;
@@ -219,7 +251,6 @@ p {
 
 /* カード。同じまとまりの行は1枚に入れ、行の間は点線で分ける */
 .dishes,
-.batches,
 .shop-section ul,
 .setting {
   border-radius: var(--radius);
@@ -498,131 +529,177 @@ textarea {
   font-weight: 600;
 }
 
+/* 献立ページ。7日分までを1画面に収めるので、縦の余白は詰める */
+main.week {
+  padding-bottom: 0;
+}
+
+.week .hint,
+.week > .error {
+  margin: 0 0 8px;
+}
+
 .week-nav {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.week-head {
-  display: flex;
-  flex-wrap: wrap;
+  grid-template-columns: 44px 1fr 44px;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 16px 0 12px;
+  height: 48px;
 }
 
-.week-head h2,
-.picker-head h2 {
-  margin: 0;
+.week-nav h1 {
+  font-size: 18px;
+  letter-spacing: 0;
+  text-align: center;
 }
 
-.week-head h2 {
-  font-size: 20px;
+.week-nav button {
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  font-size: 24px;
+}
+
+.week-nav h1 button {
+  font-size: 18px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.week-head button {
-  padding-inline: 14px;
-  font-size: 14px;
-}
-
-.batches {
-  margin-bottom: 16px;
-}
-
-.day,
-.batches {
-  padding: 10px 16px;
-}
-
-.day-head {
+.week-card {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-}
-
-.day-head button {
-  margin-right: -14px;
-  padding-inline: 14px;
-  background: transparent;
-  color: var(--accent);
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 0 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--paper);
   font-size: 14px;
+  text-align: left;
 }
 
-.day h3,
-.batches h3 {
-  margin: 0;
-  font-size: 16px;
+.week-card b {
+  flex: none;
+}
+
+.week-card span {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* 入りきらない分は「…」にする。全部は、押した先で見る */
+.week-card span,
+.day-main,
+.day-minor {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .days {
-  filter: drop-shadow(0 1px 0 #ead8c0) drop-shadow(0 3px 6px rgb(122 75 50 / 8%));
-}
-
-.day {
+  border-radius: var(--radius);
   background: var(--surface);
-}
-
-/* 今日だけを1枚のカードに分けて、開いてすぐ目に入るようにする */
-.day:has(.today) {
-  margin: 10px 0;
-  border: 2px solid var(--accent);
-}
-
-.day:has(.today):first-child {
-  margin-top: 0;
-}
-
-.day:has(.today):last-child {
-  margin-bottom: 0;
-}
-
-.day:has(.today) + .day {
-  border-top: 0;
+  box-shadow: var(--paper);
 }
 
 .day:first-child,
-.day:has(.today),
-.day:has(.today) + .day {
+.day:first-child .day-row {
   border-top-left-radius: var(--radius);
   border-top-right-radius: var(--radius);
 }
 
 .day:last-child,
-.day:has(.today),
-.day:has(+ .day .today) {
+.day:last-child .day-row {
   border-bottom-right-radius: var(--radius);
   border-bottom-left-radius: var(--radius);
 }
 
+.day-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 6px 14px;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+
+button.day-row:active:not(:disabled) {
+  background: var(--soft);
+  transform: none;
+}
+
+.day-date {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.day-date b {
+  display: block;
+  color: var(--text);
+  font-size: 18px;
+}
+
+.is-today {
+  background: var(--soft);
+}
+
+.is-today .day-date,
+.is-today .day-date b {
+  color: var(--accent);
+}
+
+.day-main,
+.day-minor {
+  display: block;
+}
+
+.day-main {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.day-minor {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.day-empty {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.sheet > .meals,
+.sheet > .hint {
+  margin-top: 12px;
+}
+
+.sheet .picker-group + .meals {
+  margin-top: 0;
+}
+
 /* 主菜を目立たせ、副菜と汁物は控えめに添える */
-.day .meal-name {
+.sheet .meal-name {
   font-size: 17px;
   font-weight: 600;
 }
 
-.day .minor .meal-name {
+.sheet .minor .meal-name {
   font-size: 15px;
   font-weight: 400;
 }
 
-.day:has(.today) .meal:not(.minor) .meal-name {
-  font-size: 19px;
-}
-
-.day .made-in {
+.sheet .made-in {
   font-weight: 400;
-}
-
-.today {
-  margin-left: 8px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 12px;
 }
 
 .meal {
@@ -684,7 +761,7 @@ button.meal-name .made-in {
   font-variant-numeric: tabular-nums;
 }
 
-.batches .stepper button:last-child {
+.sheet .stepper button:last-child {
   margin-right: -14px;
 }
 
@@ -694,12 +771,6 @@ button.meal-name .made-in {
 
 .meal + .meal {
   margin-top: 6px;
-}
-
-.batches h4 {
-  margin: 12px 0 0;
-  color: var(--muted);
-  font-size: 14px;
 }
 
 .batch-actions button {
@@ -1079,6 +1150,10 @@ main:has(.undo) {
   padding: 18px 0 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
+}
+
+.picker-head h2 {
+  margin: 0;
 }
 
 .picker-head .error {

@@ -14,7 +14,7 @@ interface Props {
   onReduce(dishId: string): void
 }
 
-/** 日付を決めずに入れておく、今週の副菜と汁物 */
+/** 日付を決めずに入れておく、今週の副菜と汁物。「副菜・汁物」を押した先の中身 */
 export function CandidateSection({
   candidates,
   finished,
@@ -23,18 +23,9 @@ export function CandidateSection({
   onAdd,
   onReduce,
 }: Props) {
-  if (finished && candidates.length === 0) return null
   const sorted = [...candidates].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
   return (
-    <section className="batches" aria-label="今週の副菜・汁物">
-      <div className="day-head">
-        <h3>今週の副菜・汁物</h3>
-        {!finished && (
-          <button type="button" aria-label="今週の副菜・汁物を選ぶ" onClick={onPick}>
-            料理を選ぶ
-          </button>
-        )}
-      </div>
+    <>
       {finished && <p className="hint">使わなかった候補です。</p>}
       {!finished && candidates.length === 0 && (
         <p className="hint">日を決めずに入れておけます。材料は買い物リストに入ります。</p>
@@ -65,6 +56,11 @@ export function CandidateSection({
           ))}
         </ul>
       )}
-    </section>
+      {!finished && (
+        <button type="button" className="picker-add" onClick={onPick}>
+          料理を選ぶ
+        </button>
+      )}
+    </>
   )
 }

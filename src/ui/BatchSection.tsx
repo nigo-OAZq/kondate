@@ -14,6 +14,7 @@ interface Props {
   onSetEaten(batch: MadeBatch, eaten: boolean): void
 }
 
+/** 「作り置き」を押した先の中身 */
 export function BatchSection({
   batches,
   leftovers,
@@ -24,15 +25,7 @@ export function BatchSection({
   onSetEaten,
 }: Props) {
   return (
-    <section className="batches" aria-label="作り置き">
-      <div className="day-head">
-        <h3>作り置き</h3>
-        {!finished && (
-          <button type="button" aria-label="作り置きの料理を選ぶ" onClick={onPick}>
-            料理を選ぶ
-          </button>
-        )}
-      </div>
+    <>
       {finished && batches.length === 0 && <p className="hint">なし</p>}
       {finished && batches.length > 0 && (
         <p className="hint">「食べきった」だけは、終わった週でも変えられます。</p>
@@ -71,7 +64,7 @@ export function BatchSection({
       )}
       {leftovers.length > 0 && (
         <>
-          <h4>残ってる作り置き</h4>
+          <h3 className="picker-group">残ってる作り置き</h3>
           <ul className="meals" aria-label="残ってる作り置き">
             {leftovers.map((leftover) => (
               <li key={leftover.id} className="meal">
@@ -92,6 +85,11 @@ export function BatchSection({
           </ul>
         </>
       )}
-    </section>
+      {!finished && (
+        <button type="button" className="picker-add" onClick={onPick}>
+          料理を選ぶ
+        </button>
+      )}
+    </>
   )
 }

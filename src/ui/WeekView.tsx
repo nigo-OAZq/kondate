@@ -3,12 +3,14 @@ import type { MealSlot } from '../data/repository'
 import {
   allBatches,
   batchMealsOf,
+  defaultStartDate,
   formatDate,
   groupCandidates,
   leftoversAt,
   materialsOfWeek,
   startDateProblem,
   weekDates,
+  weekEnd,
 } from '../domain/week'
 import { kindOf, kindOrder } from '../domain/kinds'
 import { lastMadeDates } from '../domain/lastMade'
@@ -18,6 +20,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { DishDialog, DishName, type ShownDish } from './DishDialog'
 import { DishPicker } from './DishPicker'
 import { MoveMealDialog } from './MoveMealDialog'
+import { Sheet } from './Sheet'
 import { StartDateDialog } from './StartDateDialog'
 import { WeekNav } from './WeekNav'
 import { useSelectedWeek, type WeekScreenProps } from './useSelectedWeek'
@@ -52,6 +55,10 @@ export function WeekView(props: Props) {
     if (saving && !(await saving)) setLeaving(false)
     else props.onAddDish({ weekId: saved?.id, startDate, date, candidate })
   }
+  /** 押した先を開いている所 */
+  const [opened, setOpened] = useState<
+    { kind: 'week' | 'batches' | 'candidates' } | { kind: 'day'; date: string }
+  >()
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
   /** 中身を開いている料理と、それを探す週 */
@@ -170,187 +177,269 @@ export function WeekView(props: Props) {
         : repository.addBatchMeal(startDate, date, batchId)
     })
 
+  /** その日の料理。主菜、副菜、汁物の順。node は、日を押した先に出す行 */
+  const rowsOf = (date: string) => {
+    const dayMeals = meals.filter((m) => m.date === date)
+    const dayBatches = batchMeals.filter((m) => m.date === date)
+    return [
+      ...dayBatches.map((meal) => {
+        const batch = madeById.get(meal.batchId)
+        const { name = '', kind = 'main' as const } = batch ?? {}
+        return {
+          key: meal.id,
+          kind,
+          name,
+          node: (
+            <>
+              <DishName name={name} onOpen={opener(batch?.dishId, batch?.weekId)}>
+                <span className="made-in">作り置き</span>
+              </DishName>
+              {!finished && saved && (
+                <span className="stepper">
+                  <button
+                    type="button"
+                    className="remove"
+                    aria-label={`${formatDate(date)}から作り置きの${name}を外す`}
+                    onClick={() =>
+                      void run(() => repository.removeBatchMeal(saved.id, meal.id))
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
+            </>
+          ),
+        }
+      }),
+      ...dayMeals.map((meal) => {
+        const dish = dishById.get(meal.dishId)
+        const name = dish?.name ?? ''
+        return {
+          key: meal.id,
+          kind: dish ? kindOf(dish) : ('main' as const),
+          name,
+          node: (
+            <>
+              <DishName name={name} onOpen={opener(meal.dishId)}>
+                {meal.fromCandidates && <span className="made-in">候補から</span>}
+              </DishName>
+              {!finished && saved && (
+                <span className="stepper">
+                  <button
+                    type="button"
+                    className="move"
+                    aria-label={`${formatDate(date)}の${name}の日を変える`}
+                    onClick={() => {
+                      pin()
+                      setMovingId(meal.id)
+                    }}
+                  >
+                    日を変える
+                  </button>
+                  <button
+                    type="button"
+                    className="remove"
+                    aria-label={meal.fromCandidates ? `${name}を候補に戻す` : `${name}を外す`}
+                    onClick={() =>
+                      void run(() =>
+                        meal.fromCandidates
+                          ? repository.returnToCandidates(saved.id, meal.id)
+                          : repository.removeMeal(saved.id, meal.id),
+                      )
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
+            </>
+          ),
+        }
+      }),
+    ].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
+  }
+
   const moving = meals.find((m) => m.id === movingId)
+  const picking = !!pickingDate || pickingBatch || pickingCandidate
+  const open = (target: NonNullable<typeof opened>) => {
+    pin()
+    setOpened(target)
+  }
+  const close = () => {
+    clearFailure()
+    setOpened(undefined)
+  }
+  const pick = (date: string) => {
+    pin()
+    setPickingDate(date)
+  }
 
   return (
-    <main>
-      <header className="bar">
-        <h1>献立</h1>
-      </header>
-
-      <WeekNav
-        week={week}
-        weeks={weeks}
-        today={today}
-        action={
-          !finished && (
-            <button
-              type="button"
-              onClick={() => {
-                pin()
-                setChangingStart(true)
-              }}
-            >
-              開始日を変える
-            </button>
-          )
-        }
-      />
+    <main className="week">
+      <WeekNav week={week} onOpen={() => open({ kind: 'week' })} />
       {!finished && hiddenCount > 0 && (
         <p className="hint">
           この7日間から外れた料理が{hiddenCount}件あります。開始日を戻すと、また出てきます。
         </p>
       )}
-      {failure && !pickingDate && !pickingBatch && !pickingCandidate && (
+      {failure && !opened && !picking && (
         <p className="error" role="alert">
           {failure}
         </p>
       )}
 
-      <BatchSection
-        batches={batches}
-        leftovers={leftovers}
-        finished={finished}
-        openerOf={(batch) => opener(batch.dishId, batch.weekId)}
-        onPick={() => {
-          pin()
-          setPickingBatch(true)
-        }}
-        onRemove={askRemoveBatch}
-        onSetEaten={({ weekId, id }, eaten) =>
-          void run(() => repository.setEaten(weekId, id, eaten))
-        }
-      />
-
-      <CandidateSection
-        candidates={candidates}
-        finished={finished}
-        openerOf={(dishId) => opener(dishId)}
-        onPick={() => {
-          pin()
-          setPickingCandidate(true)
-        }}
-        onAdd={(dishId) => void run(() => repository.addCandidate(startDate, dishId))}
-        onReduce={(dishId) => {
-          const bought = candidates.find((c) => c.dishId === dishId)?.boughtIds ?? []
-          if (saved) void run(() => repository.reduceCandidate(saved.id, dishId, bought))
-        }}
-      />
+      <button type="button" className="week-card" onClick={() => open({ kind: 'batches' })}>
+        <b>作り置き</b>
+        <span>
+          {[
+            ...batches.map((b) => (b.eaten ? `${b.name}（食べきった）` : b.name)),
+            ...leftovers.map((b) => `${b.name}（残り）`),
+          ].join('・') || 'なし'}
+        </span>
+      </button>
+      {!(finished && candidates.length === 0) && (
+        <button type="button" className="week-card" onClick={() => open({ kind: 'candidates' })}>
+          <b>副菜・汁物</b>
+          <span>
+            {[...candidates]
+              .sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
+              .map((c) => `${c.name} ×${c.items.length}`)
+              .join('・') || 'なし'}
+          </span>
+        </button>
+      )}
 
       <ul className="days">
         {dates.map((date) => {
-          const dayMeals = meals.filter((m) => m.date === date)
-          const dayBatches = batchMeals.filter((m) => m.date === date)
-          const empty = dayMeals.length + dayBatches.length === 0
-          const rows = [
-            ...dayBatches.map((meal) => {
-              const batch = madeById.get(meal.batchId)
-              const { name = '', kind = 'main' as const } = batch ?? {}
-              return {
-                key: meal.id,
-                kind,
-                node: (
-                  <>
-                    <DishName name={name} onOpen={opener(batch?.dishId, batch?.weekId)}>
-                      <span className="made-in">作り置き</span>
-                    </DishName>
-                    {!finished && saved && (
-                      <span className="stepper">
-                        <button
-                          type="button"
-                          className="remove"
-                          aria-label={`${formatDate(date)}から作り置きの${name}を外す`}
-                          onClick={() =>
-                            void run(() => repository.removeBatchMeal(saved.id, meal.id))
-                          }
-                        >
-                          ×
-                        </button>
-                      </span>
-                    )}
-                  </>
-                ),
-              }
-            }),
-            ...dayMeals.map((meal) => {
-              const dish = dishById.get(meal.dishId)
-              const name = dish?.name ?? ''
-              return {
-                key: meal.id,
-                kind: dish ? kindOf(dish) : ('main' as const),
-                node: (
-                  <>
-                    <DishName name={name} onOpen={opener(meal.dishId)}>
-                      {meal.fromCandidates && <span className="made-in">候補から</span>}
-                    </DishName>
-                    {!finished && saved && (
-                      <span className="stepper">
-                        <button
-                          type="button"
-                          className="move"
-                          aria-label={`${formatDate(date)}の${name}の日を変える`}
-                          onClick={() => {
-                            pin()
-                            setMovingId(meal.id)
-                          }}
-                        >
-                          日を変える
-                        </button>
-                        <button
-                          type="button"
-                          className="remove"
-                          aria-label={meal.fromCandidates ? `${name}を候補に戻す` : `${name}を外す`}
-                          onClick={() =>
-                            void run(() =>
-                              meal.fromCandidates
-                                ? repository.returnToCandidates(saved.id, meal.id)
-                                : repository.removeMeal(saved.id, meal.id),
-                            )
-                          }
-                        >
-                          ×
-                        </button>
-                      </span>
-                    )}
-                  </>
-                ),
-              }
-            }),
-          ].sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
+          const rows = rowsOf(date)
+          const namesOf = (main: boolean) =>
+            rows
+              .filter((row) => (row.kind === 'main') === main && row.name)
+              .map((row) => row.name)
+              .join('・')
+          const mains = namesOf(true)
+          const minors = namesOf(false)
+          const empty = rows.length === 0
+          const [, day, weekday] = /\/(\d+)\((.)\)/.exec(formatDate(date))!
+          const label = `${formatDate(date)}${date === today ? '（今日）' : ''}`
+          const content = (
+            <>
+              <span className="day-date">
+                <b>{day}</b>
+                {weekday}
+              </span>
+              <span className="day-dishes">
+                {mains && <span className="day-main">{mains}</span>}
+                {minors && <span className="day-minor">{minors}</span>}
+                {empty && <span className="day-empty">{finished ? 'なし' : '＋ 料理を選ぶ'}</span>}
+              </span>
+            </>
+          )
           return (
-            <li key={date} className="day" aria-label={formatDate(date)}>
-              <div className="day-head">
-                <h3>
-                  {formatDate(date)}
-                  {date === today && <span className="today">今日</span>}
-                </h3>
-                {!finished && (
-                  <button
-                    type="button"
-                    aria-label={`${formatDate(date)}の料理を選ぶ`}
-                    onClick={() => {
-                      pin()
-                      setPickingDate(date)
-                    }}
-                  >
-                    料理を選ぶ
-                  </button>
-                )}
-              </div>
-              {finished && empty && <p className="hint">なし</p>}
-              {!empty && (
-                <ul className="meals">
-                  {rows.map(({ key, kind, node }) => (
-                    <li key={key} className={kind === 'main' ? 'meal' : 'meal minor'}>
-                      {node}
-                    </li>
-                  ))}
-                </ul>
+            <li key={date} className={date === today ? 'day is-today' : 'day'}>
+              {finished && empty ? (
+                <div className="day-row">{content}</div>
+              ) : (
+                <button
+                  type="button"
+                  className="day-row"
+                  aria-label={
+                    empty
+                      ? `${label}の料理を選ぶ`
+                      : `${label} ${[mains, minors].filter(Boolean).join('・')}`
+                  }
+                  onClick={() => (empty ? pick(date) : open({ kind: 'day', date }))}
+                >
+                  {content}
+                </button>
               )}
             </li>
           )
         })}
       </ul>
+
+      {opened?.kind === 'week' && (
+        <Sheet
+          title={`${formatDate(startDate)}〜${formatDate(weekEnd(startDate))}`}
+          failure={failure}
+          onClose={close}
+        >
+          {!finished && (
+            <button
+              type="button"
+              className="picker-add"
+              onClick={() => {
+                close()
+                setChangingStart(true)
+              }}
+            >
+              開始日を変える
+            </button>
+          )}
+          <button
+            type="button"
+            className="picker-add"
+            disabled={!saved}
+            onClick={() => {
+              close()
+              select({ kind: 'new', startDate: defaultStartDate(weeks, today) })
+            }}
+          >
+            新しい週
+          </button>
+        </Sheet>
+      )}
+      {opened?.kind === 'batches' && (
+        <Sheet title="作り置き" failure={picking ? '' : failure} onClose={close}>
+          <BatchSection
+            batches={batches}
+            leftovers={leftovers}
+            finished={finished}
+            openerOf={(batch) => opener(batch.dishId, batch.weekId)}
+            onPick={() => setPickingBatch(true)}
+            onRemove={askRemoveBatch}
+            onSetEaten={({ weekId, id }, eaten) =>
+              void run(() => repository.setEaten(weekId, id, eaten))
+            }
+          />
+        </Sheet>
+      )}
+      {opened?.kind === 'candidates' && (
+        <Sheet title="今週の副菜・汁物" failure={picking ? '' : failure} onClose={close}>
+          <CandidateSection
+            candidates={candidates}
+            finished={finished}
+            openerOf={(dishId) => opener(dishId)}
+            onPick={() => setPickingCandidate(true)}
+            onAdd={(dishId) => void run(() => repository.addCandidate(startDate, dishId))}
+            onReduce={(dishId) => {
+              const bought = candidates.find((c) => c.dishId === dishId)?.boughtIds ?? []
+              if (saved) void run(() => repository.reduceCandidate(saved.id, dishId, bought))
+            }}
+          />
+        </Sheet>
+      )}
+      {opened?.kind === 'day' && (
+        <Sheet
+          title={`${formatDate(opened.date)}の献立`}
+          failure={picking ? '' : failure}
+          onClose={close}
+        >
+          <ul className="meals">
+            {rowsOf(opened.date).map(({ key, kind, node }) => (
+              <li key={key} className={kind === 'main' ? 'meal' : 'meal minor'}>
+                {node}
+              </li>
+            ))}
+          </ul>
+          {!finished && (
+            <button type="button" className="picker-add" onClick={() => pick(opened.date)}>
+              料理を選ぶ
+            </button>
+          )}
+        </Sheet>
+      )}
 
       {pickingDate && (
         <DishPicker

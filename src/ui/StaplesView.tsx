@@ -25,6 +25,9 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
   const found = staples.filter((s) => matches([s.name]))
   const names = namesOf(data.same.groups, data.ingredients)
   const headingOf = headingFinder(names.keyOf)
+  const shelves = headingsIn(data.sectionOrder)
+    .map((heading) => ({ heading, items: found.filter((s) => headingOf(s) === heading) }))
+    .filter(({ items }) => items.length > 0)
   const short = staples.filter(needsBuying).length
 
   const run = async (action: () => Promise<void>, after = onChanged) => {
@@ -54,9 +57,6 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
           常備品を追加
         </button>
       </header>
-      <p className="hint">
-        「少ない」か「なくなった」にすると、買い物リストに出ます。買ってチェックすると「ある」に戻ります。
-      </p>
       {failure && !editing && (
         <p className="error" role="alert">
           {failure}
@@ -72,44 +72,52 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
         </>
       )}
 
-      {headingsIn(data.sectionOrder).map((heading) => {
-        const items = found.filter((s) => headingOf(s) === heading)
-        if (items.length === 0) return null
-        return (
-          <section key={heading} className="shop-section">
-            <h3>{headingLabel(heading)}</h3>
-            <ul>
-              {items.map((staple) => (
-                <li key={staple.id} className="staple">
-                  <button
-                    type="button"
-                    className="staple-name"
-                    aria-label={`${staple.name}を編集`}
-                    onClick={() => setEditing(staple)}
-                  >
-                    <span className="shop-name">{staple.name}</span>{' '}
-                    <span className="shop-amount">{staple.amount}</span>
-                    <span className="staple-edit">編集</span>
-                  </button>
-                  <div className="states" role="radiogroup" aria-label={`${staple.name}の残り`}>
-                    {STAPLE_STATES.map(({ id, label }) => (
-                      <label key={id} className={`state-${id}`}>
-                        <input
-                          type="radio"
-                          name={`state-${staple.id}`}
-                          checked={staple.state === id}
-                          onChange={() => void run(() => repository.setStapleState(staple.id, id))}
-                        />
-                        <span>{label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )
-      })}
+      {shelves.length > 1 && (
+        <nav className="jumps" aria-label="見出しへ飛ぶ">
+          {shelves.map(({ heading }) => (
+            <button
+              key={heading}
+              type="button"
+              onClick={() => document.getElementById(`staples-${heading}`)?.scrollIntoView()}
+            >
+              {headingLabel(heading)}
+            </button>
+          ))}
+        </nav>
+      )}
+      {shelves.map(({ heading, items }) => (
+        <section key={heading} id={`staples-${heading}`} className="shop-section">
+          <h3>{headingLabel(heading)}</h3>
+          <ul>
+            {items.map((staple) => (
+              <li key={staple.id} className="staple">
+                <button
+                  type="button"
+                  className="staple-name"
+                  aria-label={`${staple.name}を編集`}
+                  onClick={() => setEditing(staple)}
+                >
+                  <span className="shop-name">{staple.name}</span>{' '}
+                  <span className="shop-amount">{staple.amount}</span>
+                </button>
+                <div className="states" role="radiogroup" aria-label={`${staple.name}の残り`}>
+                  {STAPLE_STATES.map(({ id, label }) => (
+                    <label key={id} className={`state-${id}`}>
+                      <input
+                        type="radio"
+                        name={`state-${staple.id}`}
+                        checked={staple.state === id}
+                        onChange={() => void run(() => repository.setStapleState(staple.id, id))}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
 
       {editing && (
         <StapleDialog

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Status } from '../data/repository'
 
 /** すぐ届くときに、一瞬だけ出て消えるのを防ぐ */
@@ -14,9 +14,25 @@ export function SyncNotice({ offline, unsent }: Status) {
     return () => clearTimeout(timer)
   }, [unsent])
 
-  if (!offline && !(unsent && slow)) return null
+  const shown = offline || (unsent && slow)
+  const notice = useRef<HTMLParagraphElement>(null)
+  // 上に残る物が知らせの下に隠れないように、高さを画面全体に伝える
+  useEffect(() => {
+    if (!shown || !notice.current) return
+    const root = document.documentElement
+    const observer = new ResizeObserver(([entry]) => {
+      root.style.setProperty('--notice', `${entry!.target.getBoundingClientRect().height}px`)
+    })
+    observer.observe(notice.current, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--notice')
+    }
+  }, [shown])
+
+  if (!shown) return null
   return (
-    <p className="banner sync" role="status">
+    <p ref={notice} className="banner sync" role="status">
       {!offline
         ? '変更を相手に送っています…'
         : unsent

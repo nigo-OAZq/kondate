@@ -1,7 +1,7 @@
 import { isDishKind } from './kinds'
 import { isLink } from './link'
 import { foldKana } from './sameNames'
-import { itemKey } from './shopping'
+import { itemKey } from './itemKey'
 import { STAPLE_STATES } from './staples'
 import { SECTIONS, type AllData } from './types'
 import { isValidDate } from './week'
@@ -9,10 +9,10 @@ import { isValidDate } from './week'
 const APP = 'kondate'
 /**
  * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにし、
- * 6 で目安の重さ、7 で料理の区分、リンク、メモと、副菜・汁物の候補、8 で「同じ物」を追加した。
+ * 6 で目安の重さ、7 で料理の区分、リンク、メモと、副菜・汁物の候補、8 で「同じ物」、9 で「どちらでもいい」材料を追加した。
  * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
  */
-const FORMAT = 8
+const FORMAT = 9
 
 export interface Backup {
   app: typeof APP
@@ -82,7 +82,12 @@ function isMaterials(dishes: unknown, ingredients: unknown): boolean {
           d.items,
           (i) => isFilled(i.id) && ids.has(i.ingredientId) &&
             isQuantity(i.quantity) &&
-            (i.markName === undefined || isFilled(i.markName)),
+            (i.markName === undefined || isFilled(i.markName)) &&
+            (i.others === undefined ||
+              isListOf(
+                i.others,
+                (o) => isFilled(o.name) && isSection(o.section),
+              )),
         ),
     ) && isUnique(dishes, 'id')
   )
@@ -142,6 +147,20 @@ const isSame = (v: unknown) => {
   return new Set(folded).size === folded.length
 }
 
+const isChoices = (v: unknown) =>
+  isObject(v) &&
+  Object.values(v).every(
+    (items) =>
+      isObject(items) &&
+      Object.values(items).every(
+        (c) =>
+          isObject(c) &&
+          (c.to === null || isFilled(c.to)) &&
+          isFilled(c.mark) &&
+          isListOf(c.was, (w) => isFilled(w.to) && isFilled(w.mark)),
+      ),
+  )
+
 const isShopping = (v: unknown) =>
   isObject(v) &&
   isObject(v.sources) &&
@@ -157,6 +176,7 @@ const isShopping = (v: unknown) =>
       isText(e.updatedAt),
   ) &&
   isUnique(v.extras, 'id') &&
+  (v.choices === undefined || isChoices(v.choices)) &&
   isListOf(v.bought, (b) => isGoods(b) && (b.from === 'low' || b.from === 'out')) &&
   isUnique(v.bought, 'id')
 
@@ -235,7 +255,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    ![1, 2, 3, 4, 5, 6, 7, FORMAT].includes(file.format as number) ||
+    ![1, 2, 3, 4, 5, 6, 7, 8, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||

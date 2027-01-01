@@ -5,10 +5,12 @@ import {
   parseForm,
   renameRow,
   type FormErrors,
+  type FormName,
   type FormRow,
   type FormValues,
 } from '../domain/dishForm'
 import { PlanError } from '../data/repository'
+import { MAX_OPTIONS, namesIn } from '../domain/choices'
 import { newId } from '../domain/id'
 import {
   SECTIONS,
@@ -44,14 +46,13 @@ interface Props {
   onCancel(): void
 }
 
-const emptyRow = (): FormRow => ({
+const emptyName = (section: SectionId): FormName => ({
   key: newId(),
   name: '',
-  amount: '',
-  unit: '',
-  section: 'produce',
-  chosenSection: 'produce',
+  section,
+  chosenSection: section,
 })
+const emptyRow = (): FormRow => ({ ...emptyName('produce'), amount: '', unit: '' })
 
 function toFormValues(
   dish: Dish | undefined,
@@ -75,6 +76,13 @@ function toFormValues(
         name: ingredient?.name ?? '',
         section,
         chosenSection: section,
+        // 後から「同じ物」にした候補は、1つにまとめて出す。残すと、重なっていると言われて保存できない
+        others: item.others
+          ?.filter((o) => o.name !== ingredient?.name && namesIn(item, byId, names).includes(o.name))
+          .map((o) => {
+            const section = names.sectionOf(o.name) ?? o.section
+            return { key: newId(), name: o.name, section, chosenSection: section }
+          }),
         amount: quantity.kind === 'number' ? String(quantity.value) : quantity.text,
         unit: quantity.kind === 'number' ? quantity.unit : '',
       }
@@ -144,7 +152,9 @@ export function DishForm({
     }
   }
   const isBlank =
-    values.name.trim() === '' && values.rows.every((r) => `${r.name}${r.amount}${r.unit}`.trim() === '')
+    values.name.trim() === '' && values.rows.every((r) =>
+      [r.name, r.amount, r.unit, ...(r.others ?? []).map((o) => o.name)].every((v) => v.trim() === ''),
+    )
 
   /** 入力があれば、置き換えてよいか確かめてから読み取る */
   const startReading = (source: RecipeSource) => {
@@ -176,7 +186,7 @@ export function DishForm({
   }
 
   const submit = () => {
-    const result = parseForm(values, dish?.id)
+    const result = parseForm(values, dish?.id, names.keyOf)
     if (result.errors) {
       setErrors(result.errors)
       setFailure('入力を直してください。')
@@ -359,6 +369,60 @@ export function DishForm({
                       ))}
                     </select>
                   </label>
+                  {(row.others ?? []).map((other, i) => {
+                    const otherLabel = `${label}の候補${i + 2}`
+                    return (
+                      <div key={other.key} className="other">
+                        <input
+                          list="ingredient-names"
+                          value={other.name}
+                          maxLength={50}
+                          placeholder="または"
+                          aria-label={`${otherLabel}の材料名`}
+                          onChange={(e) => {
+                            const name = e.target.value
+                            setRows((rows) => renameRow(rows, other.key, name, names))
+                          }}
+                        />
+                        <select
+                          value={other.section}
+                          aria-label={`${otherLabel}の売り場`}
+                          onChange={(e) => {
+                            const section = e.target.value as SectionId
+                            setRows((rows) => changeSection(rows, other.key, section, names))
+                          }}
+                        >
+                          {SECTIONS.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="remove"
+                          aria-label={`${otherLabel}を消す`}
+                          onClick={() =>
+                            patchRow(row.key, { others: row.others?.filter((o) => o !== other) })
+                          }
+                        >
+                          ×
+                        </button>
+                      </div>
+                    )
+                  })}
+                  {(row.others ?? []).length < MAX_OPTIONS - 1 && (
+                    <button
+                      type="button"
+                      className="add-other"
+                      aria-label={`${label}に、どちらでもいい候補を足す`}
+                      onClick={() =>
+                        patchRow(row.key, { others: [...(row.others ?? []), emptyName(row.section)] })
+                      }
+                    >
+                      ＋ どちらでもいい候補
+                    </button>
+                  )}
                   {(rowErrors?.name ?? rowErrors?.amount) && (
                     <p className="error">
                       {[rowErrors?.name, rowErrors?.amount].filter(Boolean).join('。')}

@@ -17,12 +17,13 @@ import {
 } from 'firebase/firestore'
 import { normalizeText } from '../domain/dishForm'
 import { answer, groupsWith, namesOf, tidyNames } from '../domain/sameNames'
+import { choiceWithout, nextChoice, withOthers, type ChoicePick } from '../domain/choices'
 import { newId } from '../domain/id'
 import { kindOf } from '../domain/kinds'
+import { homeKey } from '../domain/itemKey'
 import {
   EMPTY_SHOPPING,
   completeSectionOrder,
-  homeKey,
   TINY,
   moveInOrder,
   type Part,
@@ -31,12 +32,15 @@ import type {
   AllData,
   Batch,
   Candidate,
+  Choice,
   Dish,
   DishDraft,
+  DishItem,
   ExtraItem,
   Ingredient,
   Meal,
   NameGroup,
+  OtherName,
   SameNames,
   SectionId,
   Setting,
@@ -160,6 +164,11 @@ export interface Repository {
   setChecked(parts: Part[], checked: boolean): Promise<void>
   /** parts の献立の分だけを「家にある」にする、または戻す */
   setAtHome(parts: Part[], atHome: boolean): Promise<void>
+  /**
+   * 「どちらでもいい」材料の、どれを使うかを選ぶ。圏外でもできる。
+   * 「まだ決めない」との間で変えたときは、チェックや「家にある」を引き継ぐ。別の候補へ変えたときは引き継がない
+   */
+  choose(picks: ChoicePick[]): Promise<void>
   /** 手で足す */
   addExtra(item: Pick<ExtraItem, 'name' | 'amount' | 'section'>): Promise<void>
   setExtraChecked(extraId: string, checked: boolean): Promise<void>
@@ -283,6 +292,14 @@ interface Working {
   weeks: Map<string, Week>
 }
 
+/** その料理のどれかが使う材料か。「どちらでもいい」候補も含める */
+function usedIn(dishes: Dish[]): (ingredient: Ingredient) => boolean {
+  const items = dishes.flatMap((d) => d.items)
+  const ids = new Set(items.map((i) => i.ingredientId))
+  const names = new Set(items.flatMap((i) => i.others ?? []).map((o) => o.name))
+  return ({ id, name }) => ids.has(id) || names.has(name)
+}
+
 /**
  * 終わった週に、当時の料理と材料を書き残す。
  * 料理を変える直前に呼ぶので、週が終わってから変えていない今の内容が、当時の内容になる。
@@ -291,12 +308,12 @@ function freezeFinishedWeeks({ dishes, ingredients, weeks }: Working, today: str
   for (const week of weeks.values()) {
     if (week.snapshot || !isFinished(week, today)) continue
     const usedDishes = [...dishes.values()].filter((d) => usesDish(week, d.id))
-    const ingredientIds = new Set(usedDishes.flatMap((d) => d.items.map((i) => i.ingredientId)))
+    const isUsed = usedIn(usedDishes)
     weeks.set(week.id, {
       ...week,
       snapshot: {
         dishes: usedDishes,
-        ingredients: [...ingredients.values()].filter((i) => ingredientIds.has(i.id)),
+        ingredients: [...ingredients.values()].filter(isUsed),
       },
     })
   }
@@ -347,6 +364,10 @@ async function within<T>(ms: number, promise: Promise<T>): Promise<T | undefined
   }
 }
 
+/** 材料を買う元になる、献立と作り置き、候補のID */
+const sourceIdsIn = (week: Week) =>
+  [...week.meals, ...batchesOf(week), ...candidatesOf(week)].map((m) => m.id)
+
 /** Firestoreは undefined を保存できないので、項目ごと取り除く */
 const clean = <T extends object>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
@@ -372,6 +393,27 @@ const withoutEmpty = (maps: Record<string, object>) =>
   Object.fromEntries(Object.entries(maps).filter(([, map]) => Object.keys(map).length > 0))
 
 const isSameGroup = (a: NameGroup, b: NameGroup) => JSON.stringify(a.names) === JSON.stringify(b.names)
+
+/**
+ * 「どちらでもいい」材料の印が、同じ料理のほかの材料と混ざらないように、印の名前が重なったら変える。
+ * 豚肉だけの行と分け合っていると、牛肉を選んだときに、豚肉の印まで効いてしまう。
+ * 前からある候補の印は変えずに、新しく足したほうを変える
+ */
+function separateMarks(
+  rows: { name: string; markName?: string | undefined; others: OtherName[]; isOldSlot: boolean }[],
+) {
+  /** 値は、その印を「どちらでもいい」材料で使っているか */
+  const used = new Map<string, boolean>()
+  /** 前から候補のある行、候補のない行、新しく候補を足した行の順 */
+  const orderOf = ({ isOldSlot, others }: (typeof rows)[number]) =>
+    isOldSlot ? 0 : others.length === 0 ? 1 : 2
+  for (const row of [...rows].sort((a, b) => orderOf(a) - orderOf(b))) {
+    const isSlot = row.isOldSlot || row.others.length > 0
+    const taken = used.get(row.markName ?? row.name)
+    if (taken !== undefined && (taken || isSlot)) row.markName = `${row.name} ${newId()}`
+    used.set(row.markName ?? row.name, isSlot)
+  }
+}
 
 /** 編集を始めた後で相手が変えた組は、上書きしない */
 function withoutGroup({ groups }: SameNames, group: NameGroup): NameGroup[] {
@@ -703,7 +745,7 @@ export async function openRepository(
       )
       const before: Working = {
         dishes: new Map(catalog.dishes.map((d) => [d.id, d])),
-        ingredients: new Map(catalog.ingredients.map((i) => [i.id, i])),
+        ingredients: new Map(withOthers(catalog.dishes, catalog.ingredients).map((i) => [i.id, i])),
         weeks,
       }
       const after: Working = {
@@ -738,11 +780,9 @@ export async function openRepository(
       freezeFinishedWeeks(data, getToday())
       const result = work(data, catalog)
       // 打ち間違いが候補に残り続けないように、どの料理も使わなくなった材料は消す
-      const used = new Set(
-        [...data.dishes.values()].flatMap((d) => d.items.map((i) => i.ingredientId)),
-      )
-      for (const id of [...data.ingredients.keys()]) {
-        if (!used.has(id)) data.ingredients.delete(id)
+      const isUsed = usedIn([...data.dishes.values()])
+      for (const ingredient of [...data.ingredients.values()]) {
+        if (!isUsed(ingredient)) data.ingredients.delete(ingredient.id)
       }
       return result
     })
@@ -818,6 +858,32 @@ export async function openRepository(
       })
   }
 
+  /** 選んでいた候補が料理からなくなった献立を、「まだ決めない」に戻す。後で足し直しても、選んだことにならないように */
+  async function dropLostChoices(dishId: string) {
+    const [{ dishes, ingredients, same = SEED_SAME }, weeks, { sources = {}, choices = {} }] =
+      await Promise.all([readCatalog(), readWeeks(), readShoppingDoc()])
+    const items = dishes.find((d) => d.id === dishId)?.items ?? []
+    const { keyOf } = namesOf(same.groups, [])
+    const dropped: Record<string, Record<string, Choice>> = {}
+    for (const week of weeks) {
+      if (isClosed(week)) continue
+      for (const sourceId of sourceIdsIn(week)) {
+        for (const item of items) {
+          const now = choices[sourceId]?.[item.id]
+          const first = ingredients.find((i) => i.id === item.ingredientId)?.name
+          if (!now || now.to === null || first === undefined) continue
+          const left = [first, ...(item.others ?? []).map((o) => o.name)].map(keyOf)
+          if (left.includes(keyOf(now.to))) continue
+          dropped[sourceId] = {
+            ...dropped[sourceId],
+            [item.id]: choiceWithout(now, item.markName ?? first, sources[sourceId]),
+          }
+        }
+      }
+    }
+    if (Object.keys(dropped).length > 0) sendShopping({ choices: dropped })
+  }
+
   const changeSame = (change: (same: SameNames) => SameNames) =>
     transact<void>(async (_tx, catalog) => ({
       result: undefined,
@@ -870,12 +936,13 @@ export async function openRepository(
     startDate: string,
     dish: Dish,
     first = false,
+    id = newId(),
   ) {
     if (kindOf(dish) === 'main') throw new PlanError('候補に入れられるのは、副菜と汁物だけです')
     return changeWeekFrom(weeks, startDate, (week) => {
       const candidates = candidatesOf(week)
       if (first && candidates.some((c) => c.dishId === dish.id)) return week
-      return { ...week, candidates: [...candidates, { id: newId(), dishId: dish.id }] }
+      return { ...week, candidates: [...candidates, { id, dishId: dish.id }] }
     })
   }
 
@@ -912,7 +979,7 @@ export async function openRepository(
       const today = getToday()
       return {
         dishes,
-        ingredients,
+        ingredients: withOthers(dishes, ingredients),
         weeks: weeks.map((w) => dropServings(w, today)),
         sectionOrder: completeSectionOrder(sectionOrder?.order),
         staples,
@@ -923,8 +990,8 @@ export async function openRepository(
       }
     },
 
-    saveDish(draft, addTo) {
-      return writeDishes<string | void>(({ dishes, ingredients, weeks }, { same = SEED_SAME }) => {
+    async saveDish(draft, addTo) {
+      const weekId = await writeDishes<string | void>(({ dishes, ingredients, weeks }, { same = SEED_SAME }) => {
         const now = new Date().toISOString()
         const current = draft.id === undefined ? undefined : dishes.get(draft.id)
         if (draft.baseUpdatedAt !== undefined && current?.updatedAt !== draft.baseUpdatedAt) {
@@ -938,17 +1005,29 @@ export async function openRepository(
           Object.entries(draft.seenSections ?? {}).map(([n, section]) => [names.keyOf(n), section]),
         )
         const itemById = new Map(current?.items.map((i) => [i.id, i]))
-        /** 同じ物の別の書き方に直した行なら、付けてある印の名前を引き継ぐ */
-        const markNameOf = (name: string, was: string | undefined) => {
-          const old = was === undefined ? undefined : itemById.get(was)
-          const oldName = old && ingredients.get(old.ingredientId)?.name
-          if (oldName === undefined || names.keyOf(oldName) !== names.keyOf(name)) return undefined
-          const markName = old?.markName ?? oldName
-          return markName === name ? undefined : markName
+        /** 編集する前の行の、全部の候補の名前 */
+        const oldNamesOf = (old: DishItem | undefined) => {
+          const first = old && ingredients.get(old.ingredientId)?.name
+          return first === undefined ? [] : [first, ...(old?.others ?? []).map((o) => o.name)]
         }
         const rows = draft.items.map((item) => {
           const name = normalizeText(item.name)
-          return { item, name, markName: markNameOf(name, item.was) }
+          const keys = new Set([names.keyOf(name)])
+          const others = (item.others ?? []).flatMap((o): OtherName[] => {
+            const other = normalizeText(o.name)
+            // 入力している間に、相手が候補どうしを同じ物にしていることがある
+            if (keys.has(names.keyOf(other))) return []
+            keys.add(names.keyOf(other))
+            return [{ name: other, section: o.section }]
+          })
+          const old = item.was === undefined ? undefined : itemById.get(item.was)
+          const oldNames = oldNamesOf(old)
+          // 同じ物の別の書き方に直したときや、候補の一部を変えたときは、付けてある印の名前を引き継ぐ
+          const mark = oldNames.some((n) => keys.has(names.keyOf(n)))
+            ? (old?.markName ?? oldNames[0])
+            : undefined
+          const markName = mark === name ? undefined : mark
+          return { item, name, others, markName, isOldSlot: oldNames.length > 1 && mark !== undefined }
         })
         /** 組を外した後で、別の材料が印に使っている名前の材料を足したら、印が混ざらない名前にする */
         const separate = (name: string, was: string | undefined) => {
@@ -958,12 +1037,15 @@ export async function openRepository(
             ? `${name} ${newId()}`
             : undefined
         }
-        const items = rows.map(({ item, name, markName = separate(name, item.was) }) => {
+        for (const row of rows) row.markName ??= separate(row.name, row.item.was)
+        separateMarks(rows)
+        /** 材料の一覧に入れ、売り場をそろえる */
+        const register = (name: string, wanted: SectionId) => {
           let ingredient = byName.get(name)
           const key = names.keyOf(name)
           const current = names.sectionOf(name)
-          const chosen = current === undefined || seen.get(key) !== item.section
-          const section = chosen ? item.section : current
+          const chosen = current === undefined || seen.get(key) !== wanted
+          const section = chosen ? wanted : current
           if (!ingredient) {
             ingredient = { id: newId(), name, section, updatedAt: now }
             byName.set(name, ingredient)
@@ -976,8 +1058,18 @@ export async function openRepository(
             byName.set(other.name, moved)
             ingredients.set(other.id, moved)
           }
-          return { id: newId(), ingredientId: ingredient.id, quantity: item.quantity, markName }
-        })
+          return { id: ingredient.id, section }
+        }
+        const items = rows.map(({ item, name, others, markName }): DishItem => ({
+          // 選んだ候補が残るように、編集した行のIDは変えない
+          id: item.was !== undefined && itemById.has(item.was) ? item.was : newId(),
+          ingredientId: register(name, item.section).id,
+          quantity: item.quantity,
+          markName,
+          ...(others.length > 0 && {
+            others: others.map((o) => ({ ...o, section: register(o.name, o.section).section })),
+          }),
+        }))
         const id = draft.id ?? newId()
         const dish: Dish = {
           id,
@@ -1000,6 +1092,8 @@ export async function openRepository(
           ? putBatch(weeks, startDate, id)
           : putMeal(weeks, startDate, date, id)
       })
+      if (draft.id !== undefined) await dropLostChoices(draft.id)
+      return weekId
     },
 
     deleteDish(id, baseUpdatedAt) {
@@ -1040,12 +1134,30 @@ export async function openRepository(
       }))
     },
 
-    addCandidate(startDate, dishId, first) {
-      return write(({ dishes, weeks }) => {
+    async addCandidate(startDate, dishId, first) {
+      const id = newId()
+      const weekId = await write(({ dishes, weeks }) => {
         const dish = dishes.get(dishId)
         if (!dish) throw new PlanError('この料理は削除されています')
-        return putCandidate(weeks, startDate, dish, first)
+        return putCandidate(weeks, startDate, dish, first, id)
       })
+      // 候補の枠では回数分をまとめて選ぶので、増やした分も、ほかと同じ選び方にする
+      const [weeks, { choices = {} }] = await Promise.all([readWeeks(), readShoppingDoc()])
+      const all = candidatesOf(weeks.find((w) => w.id === weekId)).filter((c) => c.dishId === dishId)
+      const others = all.filter((c) => c.id !== id).map((c) => choices[c.id] ?? {})
+      const { dishes, ingredients } = await readCatalog()
+      const dish = dishes.find((d) => d.id === dishId)
+      if (others.length === 0 || others.length === all.length || !dish) return weekId
+      const chosen: Record<string, Choice> = {}
+      for (const item of dish.items) {
+        const to = others[0]![item.id]?.to
+        const first = item.markName ?? ingredients.find((i) => i.id === item.ingredientId)?.name
+        if (to && first !== undefined && others.every((o) => o[item.id]?.to === to)) {
+          chosen[item.id] = { to, mark: first, was: [] }
+        }
+      }
+      if (Object.keys(chosen).length > 0) sendShopping({ choices: { [id]: chosen } })
+      return weekId
     },
 
     removeCandidates(weekId, candidateIds) {
@@ -1208,6 +1320,25 @@ export async function openRepository(
             : { home }
         }),
       )
+    },
+
+    async choose(picks) {
+      const [{ sources = {}, choices = {} }, weeks, { same = SEED_SAME }] = await Promise.all([
+        readShoppingDoc(),
+        readWeeks(),
+        readCatalog(),
+      ])
+      const { keyOf } = namesOf(same.groups, [])
+      const chosen: Record<string, Record<string, Choice>> = {}
+      for (const { slot, to } of picks) {
+        const { sourceId, itemId, first } = slot
+        const week = weeks.find((w) => sourceIdsIn(w).includes(sourceId))
+        if (!week) throw new PlanError('この料理は、もう献立から外れています')
+        if (isClosed(week)) throw new PlanError('終わった週は変更できません')
+        const next = nextChoice(choices[sourceId]?.[itemId], first, to, sources[sourceId], keyOf)
+        chosen[sourceId] = { ...chosen[sourceId], [itemId]: next }
+      }
+      if (picks.length > 0) sendShopping({ choices: chosen })
     },
 
     async addExtra(item) {

@@ -1,5 +1,5 @@
 import { isLink } from './link'
-import type { Names } from './sameNames'
+import { foldKana, type Names } from './sameNames'
 import type { DishDraft, DishKind, Quantity, SectionId } from './types'
 
 /** 前後の空白と、全角・半角の違いをそろえる。 */
@@ -7,17 +7,23 @@ export function normalizeText(text: string): string {
   return text.normalize('NFKC').trim()
 }
 
-export interface FormRow {
+/** 材料名と売り場の欄 */
+export interface FormName {
   key: string
   name: string
-  amount: string
-  unit: string
   section: SectionId
   /**
    * 本人が選んだ売り場。「ハムカツ」の入力途中で「ハム」の売り場に
    * 合わせた後、登録済みの名前でなくなったら、これに戻す。
    */
   chosenSection: SectionId
+}
+
+export interface FormRow extends FormName {
+  amount: string
+  unit: string
+  /** 「どちらでもいい」ほかの候補 */
+  others?: FormName[]
 }
 
 export interface FormValues {
@@ -66,6 +72,7 @@ export function isTextAmount(amount: string): boolean {
 export function parseForm(
   values: FormValues,
   id?: string,
+  keyOf: Names['keyOf'] = foldKana,
 ): { draft: DishDraft; errors: null } | { draft: null; errors: FormErrors } {
   const errors: FormErrors = { rows: {} }
 
@@ -85,15 +92,29 @@ export function parseForm(
   for (const row of values.rows) {
     const rowName = normalizeText(row.name)
     // 何も書いていない行は無視する
-    if (rowName === '' && row.amount.trim() === '' && row.unit.trim() === '') continue
+    const others = (row.others ?? [])
+      .map((o) => ({ name: normalizeText(o.name), section: o.section }))
+      .filter((o) => o.name !== '')
+    if (`${rowName}${row.amount.trim()}${row.unit.trim()}` === '' && others.length === 0) continue
 
     const quantity = parseQuantity(row.amount, row.unit)
     const rowErrors: { name?: string; amount?: string } = {}
     if (rowName === '') rowErrors.name = '材料名を入れてください'
+    else {
+      const all = [rowName, ...others.map((o) => o.name)]
+      const twin = all.findIndex((n, i) => all.findIndex((m) => keyOf(m) === keyOf(n)) < i)
+      if (twin > 0) rowErrors.name = `「${all[twin]}」と同じ物が、もう候補にあります`
+    }
     if ('error' in quantity) rowErrors.amount = quantity.error
     if (rowErrors.name || rowErrors.amount) errors.rows[row.key] = rowErrors
-    if (rowName !== '' && !('error' in quantity)) {
-      items.push({ name: rowName, section: row.section, quantity, was: row.key })
+    if (!rowErrors.name && !('error' in quantity)) {
+      items.push({
+        name: rowName,
+        section: row.section,
+        quantity,
+        was: row.key,
+        ...(others.length > 0 && { others }),
+      })
     }
   }
 
@@ -103,7 +124,13 @@ export function parseForm(
   return { draft: { id, name, kind: values.kind, url, memo, items }, errors: null }
 }
 
-/** 材料名を変える。すでにある材料か、それと同じ物なら、その売り場に合わせる。 */
+const namesIn = (rows: FormRow[]): FormName[] => rows.flatMap((r) => [r, ...(r.others ?? [])])
+
+/** 材料名と売り場の欄を、ほかの候補も含めて、全部同じように変える */
+const mapNames = (rows: FormRow[], change: <T extends FormName>(field: T) => T): FormRow[] =>
+  rows.map((r) => ({ ...change(r), ...(r.others && { others: r.others.map((o) => change(o)) }) }))
+
+/** 材料名を変える。key は、ほかの候補の欄でもよい。すでにある材料か、それと同じ物なら、その売り場に合わせる。 */
 export function renameRow(
   rows: FormRow[],
   key: string,
@@ -114,9 +141,9 @@ export function renameRow(
   const known =
     target === ''
       ? undefined
-      : (rows.find((r) => r.key !== key && names.keyOf(r.name) === target)?.section ??
+      : (namesIn(rows).find((r) => r.key !== key && names.keyOf(r.name) === target)?.section ??
         names.sectionOf(name))
-  return rows.map((r) =>
+  return mapNames(rows, (r) =>
     r.key === key ? { ...r, name, section: known ?? r.chosenSection } : r,
   )
 }
@@ -128,8 +155,8 @@ export function changeSection(
   section: SectionId,
   names: Names,
 ): FormRow[] {
-  const target = names.keyOf(rows.find((r) => r.key === key)?.name ?? '')
-  return rows.map((r) =>
+  const target = names.keyOf(namesIn(rows).find((r) => r.key === key)?.name ?? '')
+  return mapNames(rows, (r) =>
     r.key === key || (target !== '' && names.keyOf(r.name) === target)
       ? { ...r, section, chosenSection: section }
       : r,

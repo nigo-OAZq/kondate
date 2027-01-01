@@ -8,10 +8,14 @@ import {
   partsToSetAside,
   sourcesOf,
   type Period,
+  type ShoppingRow,
 } from '../domain/shopping'
+import { namesOf } from '../domain/sameNames'
+import { groupSlots, type Slot } from '../domain/choices'
 import { stapleRows } from '../domain/staples'
 import { SECTIONS, type ExtraItem } from '../domain/types'
 import { formatDate } from '../domain/week'
+import { ChoiceDialog } from './ChoiceSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExtraDialog } from './ExtraDialog'
 import { PeriodDialog } from './PeriodDialog'
@@ -36,6 +40,8 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
   const [dialog, setDialog] = useState<'extra' | 'order' | 'period'>()
   const [removing, setRemoving] = useState<ExtraItem>()
   const [saved, setSaved] = useState(localPeriod.get)
+  /** 「選ぶ」を押した行の、どちらでもいい材料 */
+  const [choosing, setChoosing] = useState<Slot[]>()
   // 消した直後だけ出す「元に戻す」。次の操作をするか、画面を移ると消える
   const [removed, setRemoved] = useState<{ count: number; undo(): Promise<void> }>()
   // 二度押しすると、2回目が「何も消していない」になり、元に戻せなくなる
@@ -88,6 +94,22 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
     })
     if (ok) setRemoved({ count: done, undo })
     clearing.current = false
+  }
+
+  const choiceButton = (name: string, rows: ShoppingRow[]) => {
+    const slots = rows.flatMap((r) => r.parts).flatMap((p) => p.slots)
+    if (slots.length === 0) return null
+    const label = groupSlots(slots).every((g) => g.chosen === null) ? '選ぶ' : '選び直す'
+    return (
+      <button
+        type="button"
+        className="choose"
+        aria-label={`${name}の候補から${label}`}
+        onClick={() => setChoosing(slots)}
+      >
+        {label}
+      </button>
+    )
   }
 
   return (
@@ -157,6 +179,7 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
                       {row.added && <span className="increased">チェックした後に増えた分</span>}
                     </span>
                   </label>
+                  {choiceButton(row.name, [row])}
                   <button
                     type="button"
                     className="side"
@@ -227,12 +250,15 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
           <ul>
             {homeNames.map((name) => {
               const same = home.filter((r) => r.name === name)
+              const stocked = same.find((r) => r.stocked?.length)?.stocked
               return (
                 <li key={name} className="shop-line">
                   <span className="shop-text">
                     <span className="shop-name">{name}</span>{' '}
                     <span className="shop-amount">{same.map(formatLine).join('、')}</span>
+                    {stocked && <span className="made-in">{stocked.join('と')}がある</span>}
                   </span>
+                  {choiceButton(name, same)}
                   <button
                     type="button"
                     className="side"
@@ -264,6 +290,19 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
         </div>
       )}
 
+      {choosing && (
+        <ChoiceDialog
+          slots={choosing}
+          shopping={data.shopping}
+          names={namesOf(data.same.groups, data.ingredients)}
+          onClose={() => setChoosing(undefined)}
+          onChoose={(picks) => {
+            // 選ぶと行が移るので、閉じてリストを見せる
+            setChoosing(undefined)
+            void run(() => repository.choose(picks))
+          }}
+        />
+      )}
       {dialog === 'extra' && (
         <ExtraDialog
           failure={failure}

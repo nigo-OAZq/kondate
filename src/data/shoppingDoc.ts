@@ -23,6 +23,8 @@ export interface ShoppingDoc {
   extraChecks?: Record<string, string>
   /** キーは常備品のID */
   bought?: Record<string, BoughtStaple>
+  /** 「どちらでもいい」材料で選んだ候補。古い版は知らないが、消すこともない */
+  choices?: Shopping['choices']
 }
 
 type ExtraDoc = Omit<ExtraItem, 'checked'> & { order: number }
@@ -35,6 +37,7 @@ export function fromShoppingDoc(doc: ShoppingDoc): Shopping {
         { until, items, home },
       ]),
     ),
+    choices: doc.choices ?? {},
     bought: Object.values(doc.bought ?? {}).sort((a, b) => (a.id < b.id ? -1 : 1)),
     extras: Object.values(doc.extras ?? {})
       .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1))
@@ -45,9 +48,10 @@ export function fromShoppingDoc(doc: ShoppingDoc): Shopping {
   }
 }
 
-export function toShoppingDoc({ sources, extras, bought }: Shopping, now: string): ShoppingDoc {
+export function toShoppingDoc({ sources, extras, bought, choices = {} }: Shopping, now: string): ShoppingDoc {
   return {
     sources,
+    choices,
     bought: Object.fromEntries(bought.map((b) => [b.id, b])),
     extras: Object.fromEntries(
       extras.map(({ checked: _checked, ...extra }, order) => [extra.id, { ...extra, order }]),

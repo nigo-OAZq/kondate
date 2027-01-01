@@ -35,6 +35,7 @@ const RULES = `- name: 料理名。宣伝文句や絵文字は除く。分から
   - unit: 数字の単位（個、g、ml、大さじ、小さじ など）。「大さじ1」なら「大さじ」。なければ空
   - words: 数字がないときの量の言葉（少々、適量、ひとつまみ など）。なければ空
   - section: 売り場。${SECTIONS.map((s) => `${s.id}=${s.label}`).join('、')}
+  - others: 代わりに使える材料。「豚肉または牛肉」「しめじ（えのきでも可）」のように、どちらでもよいとはっきり書いてあるときだけ、name には先に書いてあるほうを、others には残りを1つずつ入れる。「AとB」のように両方使う物は、別々の items にする。書いていなければ、似た材料を思いついても空にする
 - 水やお湯のように買わない物は、items に入れない
 - レシピでなければ、items を空にする`
 
@@ -53,6 +54,14 @@ const schemaOf = (isVideo: boolean) => Schema.object({
           unit: Schema.string(),
           words: Schema.string(),
           section: Schema.enumString({ enum: SECTIONS.map((s) => s.id) }),
+          others: Schema.array({
+            items: Schema.object({
+              properties: {
+                name: Schema.string(),
+                section: Schema.enumString({ enum: SECTIONS.map((s) => s.id) }),
+              },
+            }),
+          }),
         },
       }),
     }),

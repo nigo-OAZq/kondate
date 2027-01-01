@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { formatQuantity } from '../domain/dishForm'
+import { joinNames, namesIn } from '../domain/choices'
 import { groupByKind } from '../domain/kinds'
 import { searcher, wordsOf } from '../domain/search'
+import { namesOf } from '../domain/sameNames'
 import type { Dish, Ingredient, NameGroup } from '../domain/types'
 import { NotFound, SearchBox } from './SearchBox'
 
@@ -14,7 +16,8 @@ interface Props {
 }
 
 export function DishList({ dishes, ingredients, groups, onAdd, onEdit }: Props) {
-  const nameById = new Map(ingredients.map((i) => [i.id, i.name]))
+  const byId = new Map(ingredients.map((i) => [i.id, i]))
+  const names = namesOf(groups, ingredients)
   const [query, setQuery] = useState('')
   const matches = searcher(query, groups)
   const found = dishes.filter((d) => matches(wordsOf(d, ingredients)))
@@ -44,7 +47,7 @@ export function DishList({ dishes, ingredients, groups, onAdd, onEdit }: Props) 
                     <span className="dish-name">{dish.name}</span>
                     <span className="dish-items">
                       {dish.items
-                        .map((i) => `${nameById.get(i.ingredientId) ?? ''} ${formatQuantity(i.quantity)}`)
+                        .map((i) => `${joinNames(namesIn(i, byId, names))} ${formatQuantity(i.quantity)}`)
                         .join('、')}
                     </span>
                   </button>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { groupByKind } from '../domain/kinds'
 import { formatAgo, sortByLastMade } from '../domain/lastMade'
 import { searcher } from '../domain/search'
@@ -22,6 +22,8 @@ interface Props {
   candidates?: { dishId: string; name: string; left: number; chosen: boolean; words: string[] }[]
   onToggleCandidate?(dishId: string): void
   chosenIds: Set<string>
+  /** 選んだ料理のすぐ下に出す、「どちらでもいい」材料を選ぶ所 */
+  choiceOf(dishId: string): ReactNode
   failure: string
   onToggle(dishId: string): void
   /** 新しい料理を登録する画面を開く */
@@ -41,6 +43,7 @@ export function DishPicker({
   batches: allBatches = [],
   candidates: allCandidates = [],
   chosenIds,
+  choiceOf,
   failure,
   onToggle,
   onToggleBatch,
@@ -90,6 +93,7 @@ export function DishPicker({
                     <span className="made-in">{left > 0 ? `あと${left}回分` : '残りなし'}</span>
                   </span>
                 </label>
+                {chosen && choiceOf(dishId)}
               </li>
             ))}
           </ul>
@@ -146,6 +150,7 @@ export function DishPicker({
                       )}
                     </span>
                   </label>
+                  {chosenIds.has(dish.id) && choiceOf(dish.id)}
                 </li>
               ))}
             </ul>

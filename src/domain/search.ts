@@ -4,10 +4,14 @@ import type { Dish, Ingredient, NameGroup } from './types'
 /** かな、全角・半角、大文字・小文字の違いをなくす */
 const fold = (text: string) => foldKana(text).toLowerCase()
 
-/** 検索で見る文字。料理名と、材料の名前 */
+/** 検索で見る文字。料理名と、材料の名前。「どちらでもいい」材料は、どれを選んでいても全部の候補 */
 export function wordsOf(dish: Dish, ingredients: Ingredient[]): string[] {
   const used = new Set(dish.items.map((i) => i.ingredientId))
-  return [dish.name, ...ingredients.filter((i) => used.has(i.id)).map((i) => i.name)]
+  return [
+    dish.name,
+    ...ingredients.filter((i) => used.has(i.id)).map((i) => i.name),
+    ...dish.items.flatMap((i) => i.others ?? []).map((o) => o.name),
+  ]
 }
 
 /**

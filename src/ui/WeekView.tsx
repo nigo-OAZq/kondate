@@ -14,8 +14,11 @@ import {
 } from '../domain/week'
 import { kindOf, kindOrder } from '../domain/kinds'
 import { lastMadeDates } from '../domain/lastMade'
+import { stockedKeys, slotsOf } from '../domain/choices'
+import { namesOf as sameNamesOf } from '../domain/sameNames'
 import { BatchSection } from './BatchSection'
 import { wordsOf } from '../domain/search'
+import { ChoiceSection } from './ChoiceSection'
 import { CandidateSection } from './CandidateSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { DishDialog, DishName, type ShownDish } from './DishDialog'
@@ -26,6 +29,15 @@ import { StartDateDialog } from './StartDateDialog'
 import { WeekNav } from './WeekNav'
 import { useSelectedWeek, type WeekScreenProps } from './useSelectedWeek'
 import catChef from './images/cat-chef.webp'
+
+interface Showing {
+  dishId: string
+  weekId: string | undefined
+  /** その料理の、献立や作り置きのID。「どちらでもいい」材料で選んだ物を調べる */
+  sourceIds: string[]
+  /** 選んだ物を見せるだけで、変えられないか */
+  fixed: boolean
+}
 
 interface Props extends WeekScreenProps {
   /** 新しい料理を登録する画面を開く。保存すると slot に入る */
@@ -64,7 +76,7 @@ export function WeekView(props: Props) {
   const [pickingDate, setPickingDate] = useState<string>()
   const [pickingBatch, setPickingBatch] = useState(false)
   /** 中身を開いている料理と、それを探す週 */
-  const [showing, setShowing] = useState<{ dishId: string; weekId: string | undefined }>()
+  const [showing, setShowing] = useState<Showing>()
   const [pickingCandidate, setPickingCandidate] = useState(false)
   const [removingBatch, setRemovingBatch] = useState<string>()
   const [movingId, setMovingId] = useState<string>()
@@ -87,12 +99,49 @@ export function WeekView(props: Props) {
     return dish && { dish, ingredients }
   }
   /** 料理の中身を開く操作。料理が見つからなければ undefined */
-  const opener = (dishId: string | undefined, weekId = saved?.id) =>
+  const opener = (
+    dishId: string | undefined,
+    sourceIds: string[],
+    { weekId = saved?.id, fixed = finished }: { weekId?: string | undefined; fixed?: boolean } = {},
+  ) =>
     dishId !== undefined && findDish(dishId, weekId)
-      ? () => setShowing({ dishId, weekId })
+      ? () => setShowing({ dishId, weekId, sourceIds, fixed })
       : undefined
+  const names = sameNamesOf(data.same.groups, data.ingredients)
+  const stocked = stockedKeys(data.staples, names)
+  const slotsIn = (dishId: string, sourceIds: string[], weekId = saved?.id) => {
+    const found = findDish(dishId, weekId)
+    return found
+      ? sourceIds.flatMap((id) =>
+          slotsOf(id, found.dish, found.ingredients, data.shopping.choices, names, stocked),
+        )
+      : []
+  }
+  const choiceSection = (dishId: string, sourceIds: string[], weekId = saved?.id) => {
+    const slots = slotsIn(dishId, sourceIds, weekId)
+    return slots.length === 0 ? undefined : (
+      <ChoiceSection
+        slots={slots}
+        shopping={data.shopping}
+        names={names}
+        onChoose={(picks) => void run(() => repository.choose(picks))}
+      />
+    )
+  }
   // 開いている間に相手が変えた内容も、そのまま出す
   const shown = showing && findDish(showing.dishId, showing.weekId)
+  /** 全部の回で同じ物を選んでいれば、その名前 */
+  const shownChoices = () => {
+    const chosen = new Map<string, string>()
+    if (!showing) return chosen
+    const slots = slotsIn(showing.dishId, showing.sourceIds, showing.weekId)
+    for (const { itemId, chosen: key, options } of slots) {
+      const same = slots.every((s) => s.itemId !== itemId || s.chosen === key)
+      const name = options.find((o) => o.key === key)?.name
+      if (same && name !== undefined) chosen.set(itemId, name)
+    }
+    return chosen
+  }
   const batches = made.filter((b) => b.weekId === saved?.id)
   const leftovers = leftoversAt(startDate, made)
   const hiddenCount = [...meals, ...batchMeals].filter((m) => !dates.includes(m.date)).length
@@ -121,6 +170,8 @@ export function WeekView(props: Props) {
     const dish = dishById.get(dishId)
     return dish ? { dishId, name: dish.name, kind: kindOf(dish), items, boughtIds } : []
   })
+  const candidateIds = (dishId: string) =>
+    (candidates.find((c) => c.dishId === dishId)?.items ?? []).map((c) => c.id)
   /** その日に選べる候補。候補から入れた物は、押すと候補に戻る */
   const candidateChoices = (date: string) => {
     const onDay = meals.filter((m) => m.date === date)
@@ -201,7 +252,10 @@ export function WeekView(props: Props) {
           name,
           node: (
             <>
-              <DishName name={name} onOpen={opener(batch?.dishId, batch?.weekId)}>
+              <DishName name={name} onOpen={opener(batch?.dishId, batch ? [batch.id] : [], {
+                  weekId: batch?.weekId,
+                  fixed: true,
+                })}>
                 <span className="made-in">作り置き</span>
               </DishName>
               {!finished && saved && (
@@ -231,7 +285,7 @@ export function WeekView(props: Props) {
           name,
           node: (
             <>
-              <DishName name={name} onOpen={opener(meal.dishId)}>
+              <DishName name={name} onOpen={opener(meal.dishId, [meal.id])}>
                 {meal.fromCandidates && <span className="made-in">候補から</span>}
               </DishName>
               {!finished && saved && (
@@ -409,7 +463,12 @@ export function WeekView(props: Props) {
             batches={batches}
             leftovers={leftovers}
             finished={finished}
-            openerOf={(batch) => opener(batch.dishId, batch.weekId)}
+            openerOf={(batch) =>
+              opener(batch.dishId, [batch.id], {
+                weekId: batch.weekId,
+                fixed: finished || batch.weekId !== saved?.id,
+              })
+            }
             onPick={() => setPickingBatch(true)}
             onRemove={askRemoveBatch}
             onSetEaten={({ weekId, id }, eaten) =>
@@ -423,7 +482,7 @@ export function WeekView(props: Props) {
           <CandidateSection
             candidates={candidates}
             finished={finished}
-            openerOf={(dishId) => opener(dishId)}
+            openerOf={(dishId) => opener(dishId, candidateIds(dishId))}
             onPick={() => setPickingCandidate(true)}
             onAdd={(dishId) => void run(() => repository.addCandidate(startDate, dishId))}
             onReduce={(dishId) => {
@@ -468,6 +527,12 @@ export function WeekView(props: Props) {
           batches={batchChoices(pickingDate)}
           onToggleBatch={(batchId) => void toggleBatchMeal(pickingDate, batchId)}
           chosenIds={new Set(meals.filter((m) => m.date === pickingDate).map((m) => m.dishId))}
+          choiceOf={(dishId) =>
+            choiceSection(
+              dishId,
+              meals.filter((m) => m.date === pickingDate && m.dishId === dishId).map((m) => m.id),
+            )
+          }
           lastMade={lastMade}
           today={today}
           failure={failure}
@@ -487,6 +552,12 @@ export function WeekView(props: Props) {
           groups={data.same.groups}
           dishes={data.dishes}
           chosenIds={new Set(batches.map((b) => b.dishId))}
+          choiceOf={(dishId) =>
+            choiceSection(
+              dishId,
+              batches.filter((b) => b.dishId === dishId).map((b) => b.id),
+            )
+          }
           lastMade={lastMade}
           today={today}
           failure={failure}
@@ -506,6 +577,7 @@ export function WeekView(props: Props) {
           groups={data.same.groups}
           dishes={data.dishes.filter((d) => kindOf(d) !== 'main')}
           chosenIds={new Set(candidates.map((c) => c.dishId))}
+          choiceOf={(dishId) => choiceSection(dishId, candidateIds(dishId))}
           lastMade={lastMade}
           today={today}
           failure={failure}
@@ -529,7 +601,23 @@ export function WeekView(props: Props) {
           }}
         />
       )}
-      {shown && <DishDialog {...shown} onClose={() => setShowing(undefined)} />}
+      {shown && (
+        <DishDialog
+          {...shown}
+          chosen={shownChoices()}
+          names={names}
+          failure={failure}
+          choice={
+            showing.fixed
+              ? undefined
+              : choiceSection(showing.dishId, showing.sourceIds, showing.weekId)
+          }
+          onClose={() => {
+            clearFailure()
+            setShowing(undefined)
+          }}
+        />
+      )}
       {moving && saved && (
         <MoveMealDialog
           name={dishById.get(moving.dishId)?.name ?? ''}

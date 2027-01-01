@@ -1,4 +1,5 @@
 import { formatQuantity, normalizeText, type FormRow } from './dishForm'
+import { MAX_OPTIONS } from './choices'
 import { newId } from './id'
 import { isDishKind } from './kinds'
 import type { Names } from './sameNames'
@@ -22,6 +23,8 @@ export interface ReadRecipe {
     /** 「少々」などの言葉の量 */
     words: string
     section: SectionId
+    /** 「豚肉または牛肉」のように書いてあるときの、ほかの候補 */
+    others?: { name: string; section: SectionId }[]
   }[]
 }
 
@@ -40,6 +43,8 @@ const toText = (v: unknown, max: number) =>
 const toPositive = (v: unknown) =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null
 
+const toSection = (v: unknown): SectionId => SECTIONS.find((s) => s.id === v)?.id ?? 'other'
+
 /** 読み取りの返事を調べて、使える形にそろえる。材料が1つもなければ undefined */
 export function parseReadRecipe(text: string): ReadRecipe | undefined {
   let data: unknown
@@ -52,12 +57,17 @@ export function parseReadRecipe(text: string): ReadRecipe | undefined {
   const items = data.items.filter(isObject).flatMap((item) => {
     const name = toText(item.name, MAX_NAME)
     if (name === '') return []
+    const others = (Array.isArray(item.others) ? item.others : []).filter(isObject).flatMap((o) => {
+      const other = toText(o.name, MAX_NAME)
+      return other === '' ? [] : [{ name: other, section: toSection(o.section) }]
+    })
     return {
+      ...(others.length > 0 && { others }),
       name,
       amount: toPositive(item.amount),
       unit: toText(item.unit, MAX_WORD),
       words: toText(item.words, MAX_WORD),
-      section: SECTIONS.find((s) => s.id === item.section)?.id ?? 'other',
+      section: toSection(item.section),
     }
   })
   if (items.length === 0) return undefined
@@ -73,11 +83,19 @@ export function parseReadRecipe(text: string): ReadRecipe | undefined {
 export function toRows({ servings, items }: ReadRecipe, names: Names): FormRow[] {
   const scale = servings === null ? 1 : TARGET_SERVINGS / servings
   const sections = new Map<string, SectionId>()
-  return items.map(({ name, amount, unit, words, section: guessed }) => {
-    // 同じ材料が2回出てきたら、売り場を先に出たほうにそろえる
+  // 同じ材料が2回出てきたら、売り場を先に出たほうにそろえる
+  const toName = (name: string, guessed: SectionId) => {
     const section = sections.get(names.keyOf(name)) ?? names.sectionOf(name) ?? guessed
     sections.set(names.keyOf(name), section)
-    const row = { key: newId(), name, section, chosenSection: section }
+    return { key: newId(), name, section, chosenSection: section }
+  }
+  return items.map(({ name, amount, unit, words, section: guessed, others = [] }) => {
+    const first = toName(name, guessed)
+    // 同じ物は1つにする
+    const byKey = new Map(others.map((o) => [names.keyOf(o.name), o]))
+    byKey.delete(names.keyOf(name))
+    const rest = [...byKey.values()].slice(0, MAX_OPTIONS - 1).map((o) => toName(o.name, o.section))
+    const row = { ...first, ...(rest.length > 0 && { others: rest }) }
     if (amount === null) {
       // 数字の入った言葉は合算から漏れるので、登録画面で断られる。「適量」にしておく
       return { ...row, amount: words === '' || /\d/.test(words) ? '適量' : words, unit: '' }

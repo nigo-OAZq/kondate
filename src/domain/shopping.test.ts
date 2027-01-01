@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { homeKey, itemKey } from './itemKey'
 import {
   EMPTY_SHOPPING,
   activePeriod,
   buildRows,
   completeSectionOrder,
   formatLine,
-  homeKey,
-  itemKey,
   moveInOrder,
   partsToSetAside,
   periodProblem,

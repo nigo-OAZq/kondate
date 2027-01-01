@@ -30,10 +30,34 @@ export interface DishItem {
   ingredientId: string
   quantity: Quantity
   /**
-   * 買い物リストの印に使う名前。同じ物の別の書き方に直したとき、直す前の名前を残す。
+   * 買い物リストの印に使う名前。「どちらでもいい」候補を入れ替えても変えない。同じ物の別の書き方に直したとき、直す前の名前を残す。
    * 印の名前が変わらないので、チェックも、相手が圏外で付けて後から届く印も、そのまま効く
    */
   markName?: string
+  /**
+   * 「どちらでもいい」ほかの候補。1つ目の候補は ingredientId。
+   * 古い版のアプリは、ここだけで使う材料を一覧から消すので、IDではなく名前で持つ
+   */
+  others?: OtherName[]
+}
+
+export interface OtherName {
+  name: string
+  /** 材料の一覧から消えたときのための控え。普段は一覧の売り場を使う */
+  section: SectionId
+}
+
+/**
+ * 「どちらでもいい」材料で選んだこと。
+ * チェックなどの印は動かさず、どの名前の印を使うかを mark で覚える。
+ * 「まだ決めない」との間で変えても mark は同じなので、相手が圏外で付けた印も、後から届いて効く
+ */
+export interface Choice {
+  /** 選んだ候補の、料理に書いた名前。null は「まだ決めない」 */
+  to: string | null
+  mark: string
+  /** 別の候補へ変える前に使っていた印。元の候補に戻したときに、チェックも戻す */
+  was: { to: string; mark: string }[]
 }
 
 /** 主菜、副菜、汁物 */
@@ -163,6 +187,11 @@ export interface Shopping {
   sources: Record<string, SourceMarks>
   extras: ExtraItem[]
   bought: BoughtStaple[]
+  /**
+   * 「どちらでもいい」材料で選んだこと。キーは、献立の1品か作り置きのIDと、DishItem の id。
+   * 終わった週でも見られるように、印と違って消さずに残す
+   */
+  choices?: Record<string, Record<string, Choice>>
 }
 
 export interface Week {
@@ -236,7 +265,14 @@ export interface DishDraft {
   url?: string
   memo?: string
   /** was は、編集する前の行の DishItem の id。足した行では、見つからない id か undefined */
-  items: { name: string; section: SectionId; quantity: Quantity; was?: string }[]
+  items: {
+    name: string
+    section: SectionId
+    quantity: Quantity
+    was?: string
+    /** 「どちらでもいい」ほかの候補 */
+    others?: { name: string; section: SectionId }[]
+  }[]
   /** 編集を始めたときの updatedAt。その後に相手が変えていたら、保存しない */
   baseUpdatedAt?: string
   /** 編集を始めたときの、材料名ごとの売り場。自分が変えていない売り場で、相手の変更を戻さないため */

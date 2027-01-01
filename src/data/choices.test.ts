@@ -198,6 +198,16 @@ describe('どちらを使うか', () => {
     await edit(curry, [item(['試し豚', '試し牛'])])
     expect(await list()).toEqual(['試し豚 200g', '試し豚か試し牛 300g'])
   })
+  it('まったく別の材料に書き換えた行には、前の材料の印も、選んだことも引き継がない', async () => {
+    await choose(id, '試し豚')
+    await choose(id, null)
+    await check('試し豚か試し牛')
+    await removeChecked()
+    await edit(curry, [item(['試し鶏'])])
+    expect(await list()).toEqual(['試し鶏 300g', '試し豚 200g'])
+    await edit(curry, [item(['試し羊', '試し魚'])])
+    expect(await list()).toEqual(['試し豚 200g', '試し羊か試し魚 300g'])
+  })
   it('候補どうしを同じ物にした後で、片方を料理から消しても、チェックが残る', async () => {
     await choose(id, '試し牛')
     await check('試し牛')

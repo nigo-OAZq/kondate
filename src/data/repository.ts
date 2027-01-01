@@ -1027,7 +1027,8 @@ export async function openRepository(
             ? (old?.markName ?? oldNames[0])
             : undefined
           const markName = mark === name ? undefined : mark
-          return { item, name, others, markName, isOldSlot: oldNames.length > 1 && mark !== undefined }
+          const id = mark === undefined ? undefined : old?.id
+          return { id, item, name, others, markName, isOldSlot: oldNames.length > 1 && mark !== undefined }
         })
         /** 組を外した後で、別の材料が印に使っている名前の材料を足したら、印が混ざらない名前にする */
         const separate = (name: string, was: string | undefined) => {
@@ -1060,9 +1061,9 @@ export async function openRepository(
           }
           return { id: ingredient.id, section }
         }
-        const items = rows.map(({ item, name, others, markName }): DishItem => ({
-          // 選んだ候補が残るように、編集した行のIDは変えない
-          id: item.was !== undefined && itemById.has(item.was) ? item.was : newId(),
+        const items = rows.map(({ id = newId(), item, name, others, markName }): DishItem => ({
+          // 選んだ候補が残るように、編集した行のIDは変えない。別の材料に書き換えた行は、新しい行として扱う
+          id,
           ingredientId: register(name, item.section).id,
           quantity: item.quantity,
           markName,

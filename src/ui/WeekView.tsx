@@ -25,6 +25,7 @@ import { Sheet } from './Sheet'
 import { StartDateDialog } from './StartDateDialog'
 import { WeekNav } from './WeekNav'
 import { useSelectedWeek, type WeekScreenProps } from './useSelectedWeek'
+import catChef from './images/cat-chef.webp'
 
 interface Props extends WeekScreenProps {
   /** 新しい料理を登録する画面を開く。保存すると slot に入る */
@@ -367,6 +368,9 @@ export function WeekView(props: Props) {
           )
         })}
       </ul>
+      <div className="week-art">
+        <img src={catChef} alt="" />
+      </div>
 
       {opened?.kind === 'week' && (
         <Sheet

@@ -51,11 +51,12 @@
   --radius: 20px;
   --paper: 0 1px 0 #ead8c0, 0 4px 14px rgb(122 75 50 / 9%);
   --pop: 180ms cubic-bezier(0.3, 1.6, 0.6, 1);
-  color: var(--text);
   /* ランチョンマットの織り目 */
-  background:
+  --cloth:
     repeating-linear-gradient(0deg, rgb(214 184 150 / 14%) 0 1px, transparent 1px 7px),
     repeating-linear-gradient(90deg, rgb(214 184 150 / 14%) 0 1px, transparent 1px 7px), var(--bg);
+  color: var(--text);
+  background: var(--cloth);
   font-family: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', system-ui, sans-serif;
   font-weight: 500;
   line-height: 1.6;
@@ -69,6 +70,17 @@
 
 body {
   margin: 0;
+}
+
+/* 時計や充電の後ろの帯。下へ送った中身が、時計と重なって見えないようにする */
+body::before {
+  position: fixed;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top);
+  background: var(--cloth);
+  content: '';
+  pointer-events: none;
 }
 
 main {
@@ -562,8 +574,20 @@ textarea {
   font-weight: 600;
 }
 
-/* 献立ページ。7日分までを1画面に収めるので、縦の余白は詰める */
+/* 献立ページ。7日分までを1画面に収めるので、縦の余白は詰める。余った高さは、下の絵に使う */
+.with-tabs:has(> .week) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
 main.week {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+  /* iPhoneは時計のすぐ下までぼかすので、週の行を離す */
+  padding-top: calc(20px + env(safe-area-inset-top));
   padding-bottom: 0;
 }
 
@@ -709,6 +733,37 @@ button.day-row:active:not(:disabled) {
 .day-empty {
   color: var(--muted);
   font-size: 14px;
+}
+
+/* 7日分の下の絵。余った高さにだけ出すので、絵のせいでスクロールが増えることはない */
+.week-art {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0 -16px;
+  container-type: size;
+}
+
+/* 台の下の端は、タブの丸い角の後ろまで伸ばす */
+.week-art img {
+  position: absolute;
+  bottom: -28px;
+  left: 0;
+  width: 100%;
+  height: min(100cqh + 20px, 100cqw / 2.6);
+  object-fit: cover;
+  object-position: bottom;
+  /* 長押ししても、画像のメニューを出さない */
+  pointer-events: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+/* 小さい画面や、知らせが出ていて余りが少ないときは、つぶれて見えるので出さない */
+@container (max-height: 71px) {
+  .week-art img {
+    display: none;
+  }
 }
 
 .sheet > .meals,
@@ -1300,6 +1355,7 @@ main:has(.undo) {
 
 .import {
   margin: 0 0 24px;
+  scroll-margin-top: env(safe-area-inset-top);
 }
 
 .import-button {

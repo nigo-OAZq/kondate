@@ -141,6 +141,15 @@ export interface Staple {
   updatedAt: string
 }
 
+/** 使いかけ。常備品に入れるほどではないが、家に残っている物。買い物リストには出さず、印にだけ使う */
+export interface Remnant {
+  id: string
+  name: string
+  /** 残りのひとこと。「半分」など自由に書く。空でもよい。計算には使わない */
+  note: string
+  updatedAt: string
+}
+
 /** 買い物リストで買って、まだリストから消していない常備品。後の編集や削除で変わらないように、内容も写しておく */
 export interface BoughtStaple {
   /** 常備品のID */
@@ -252,6 +261,8 @@ export interface AllData {
   weights?: Weight[]
   /** 「同じ物」に対応する前に書き出したファイルにはない */
   same?: SameNames
+  /** 使いかけに対応する前に書き出したファイルにはない */
+  remnants?: Remnant[]
 }
 
 /** 保存前の料理。材料はIDではなく名前で持つ。 */

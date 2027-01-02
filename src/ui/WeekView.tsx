@@ -6,6 +6,7 @@ import {
   defaultStartDate,
   formatDate,
   groupCandidates,
+  isFinished,
   leftoversAt,
   materialsOfWeek,
   startDateProblem,
@@ -124,12 +125,14 @@ export function WeekView(props: Props) {
         slots={slots}
         shopping={data.shopping}
         names={names}
+        remnants={data.remnants}
         onChoose={(picks) => void run(() => repository.choose(picks))}
       />
     )
   }
   // 開いている間に相手が変えた内容も、そのまま出す
   const shown = showing && findDish(showing.dishId, showing.weekId)
+  const shownWeek = showing && weeks.find((w) => w.id === showing.weekId)
   /** 全部の回で同じ物を選んでいれば、その名前 */
   const shownChoices = () => {
     const chosen = new Map<string, string>()
@@ -606,6 +609,7 @@ export function WeekView(props: Props) {
           {...shown}
           chosen={shownChoices()}
           names={names}
+          remnants={shownWeek && isFinished(shownWeek, today) ? undefined : data.remnants}
           failure={failure}
           choice={
             showing.fixed

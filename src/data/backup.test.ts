@@ -42,6 +42,7 @@ async function fill() {
   await repo.setStapleState(spinach!.id, 'low')
   await repo.setStapleBought(spinach!.id, true)
   await repo.setStapleState(wakame!.id, 'out')
+  await repo.saveRemnant({ name: 'タコミートシーズニング', note: '半分' })
   today = START
   await repo.deleteDish(curry!.id)
 }
@@ -62,7 +63,7 @@ describe('書き出しと読み込み', () => {
     await otherCloud.close()
   })
   it('読み込む前にあったデータは残らない', async () => {
-    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [], staples: [], shopping: EMPTY_SHOPPING, weights: [], same: { groups: [], answered: [] } }
+    const empty: AllData = { dishes: [], ingredients: [], weeks: [], settings: [], staples: [], shopping: EMPTY_SHOPPING, weights: [], same: { groups: [], answered: [] }, remnants: [] }
     await fill()
     await repo.replaceAll(parseBackup(toBackupText(empty)).data)
     expect(await repo.exportAll()).toEqual(empty)
@@ -124,9 +125,10 @@ describe('2人で共有する前に書き出したファイル', () => {
     const wife = await cloud.open(() => today, WIFE)
     await fill()
     // 目安に対応する前のファイルなので、今の目安も残る
-    const { staples, weights, same } = await repo.exportAll()
+    const { staples, weights, same, remnants } = await repo.exportAll()
+    expect(remnants).toHaveLength(1)
     await repo.replaceAll(parseBackup(JSON.stringify(old)).data)
-    // 常備品に対応する前のファイルなので、今の常備品は残る
+    // 常備品と使いかけに対応する前のファイルなので、今の物は残る
     // 献立の人数は取り除かれ、今の週と先の週は登録した分量のままになる
     const weeks = old.data.weeks.map(({ shopping: _shopping, ...week }) => ({
       ...week,
@@ -134,7 +136,7 @@ describe('2人で共有する前に書き出したファイル', () => {
     }))
     await expect
       .poll(() => repo.exportAll())
-      .toEqual({ ...old.data, weeks, staples, shopping: EMPTY_SHOPPING, weights, same })
+      .toEqual({ ...old.data, weeks, staples, shopping: EMPTY_SHOPPING, weights, same, remnants })
     await expect
       .poll(async () => {
         const { dishes, ingredients, weeks, shopping } = await wife.exportAll()
@@ -245,7 +247,7 @@ describe('おかしなファイルは断る', () => {
     expect(() => parseBackup(text)).toThrow('このアプリで書き出したファイルではありません')
   })
   it('新しい版のファイルは、その旨を伝える', () => {
-    expect(() => parseBackup('{"app":"kondate","format":10}')).toThrow('新しい版')
+    expect(() => parseBackup('{"app":"kondate","format":11}')).toThrow('新しい版')
   })
 
   const firstSource = (d: any) => Object.values<any>(d.shopping.sources)[0]
@@ -274,6 +276,9 @@ describe('おかしなファイルは断る', () => {
     ['手で足した物の名前がない', (d) => (d.shopping.extras[0].name = '')],
     ['常備品がない', (d) => delete d.staples],
     ['常備品の状態がおかしい', (d) => (d.staples[0].state = 'x')],
+    ['使いかけがない', (d) => delete d.remnants],
+    ['使いかけの名前が空', (d) => (d.remnants[0].name = '')],
+    ['使いかけのIDが重複', (d) => d.remnants.push(d.remnants[0])],
     ['常備品のIDが重複', (d) => d.staples.push(d.staples[0])],
     ['買った常備品の戻す状態がおかしい', (d) => (d.shopping.bought[0].from = 'have')],
     ['目安がない', (d) => delete d.weights],

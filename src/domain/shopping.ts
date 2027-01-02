@@ -64,6 +64,8 @@ export interface ShoppingRow {
   parts: Part[]
   /** まだ決めていない行で、家にある常備品の名前 */
   stocked?: string[]
+  /** まだ決めていない行の、全部の候補の名前 */
+  options?: string[]
 }
 
 export const EMPTY_SHOPPING: Shopping = { sources: {}, extras: [], bought: [], choices: {} }
@@ -138,7 +140,7 @@ export function buildRows(
   // 圏外で同じ名前が2つ登録されたときは、どちらかが足りなければ買う
   const stocked = stockedKeys(staples, names)
   /** まだ決めていない材料の、行に出す名前と売り場。候補の顔ぶれが同じなら、先に出てきた料理の順にそろえる */
-  const undecided = new Map<string, { label: string; section: SectionId; stocked: string[] }>()
+  const undecided = new Map<string, { label: string; section: SectionId; stocked: string[]; options: string[] }>()
 
   const checkedRows = new Map<string, ShoppingRow>()
   const openRows = new Map<string, ShoppingRow>()
@@ -158,8 +160,10 @@ export function buildRows(
       if (slot && slot.chosen === null) {
         group = `?${setKey(slot.options)}`
         if (!undecided.has(group)) {
+          const options = slot.options.map((o) => names.labelOf(o.name))
           undecided.set(group, {
-            label: joinNames(slot.options.map((o) => names.labelOf(o.name))),
+            label: joinNames(options),
+            options,
             section,
             stocked: slot.options.filter((o) => o.stocked).map((o) => names.labelOf(o.name)),
           })
@@ -242,7 +246,7 @@ export function buildRows(
           checked: isChecked,
           added: false,
           parts: [],
-          ...(open && { stocked: open.stocked }),
+          ...(open && { stocked: open.stocked, options: open.options }),
         }
         if (row.measure && shown) {
           row.measure.amount += amount * shown.rate

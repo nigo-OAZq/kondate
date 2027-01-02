@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { PlanError, type Data, type Repository } from '../data/repository'
 import { namesOf } from '../domain/sameNames'
 import { searcher } from '../domain/search'
 import { headingFinder, headingLabel, headingsIn } from '../domain/stapleHeadings'
 import { STAPLE_STATES, needsBuying } from '../domain/staples'
-import type { Staple } from '../domain/types'
+import type { Remnant, Staple } from '../domain/types'
 import { NotFound, SearchBox } from './SearchBox'
+import { RemnantDialog } from './RemnantDialog'
 import { StapleDialog } from './StapleDialog'
 
 interface Props {
@@ -18,11 +19,17 @@ interface Props {
 
 export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
   const [editing, setEditing] = useState<Staple | 'new'>()
+  const [editingRemnant, setEditingRemnant] = useState<Remnant | 'new'>()
+  // 「使い切った」の直後だけ出す「元に戻す」。次の操作をするか、画面を移ると消える
+  const [usedUp, setUsedUp] = useState<{ name: string; undo(): Promise<void> }>()
+  // 二度押しすると、2回目が「何も消していない」になり、元に戻せなくなる
+  const usingUp = useRef(false)
   const [failure, setFailure] = useState('')
-  const { staples } = data
+  const { staples, remnants } = data
   const [query, setQuery] = useState('')
   const matches = searcher(query, data.same.groups)
   const found = staples.filter((s) => matches([s.name]))
+  const foundRemnants = remnants.filter((r) => matches([r.name]))
   const names = namesOf(data.same.groups, data.ingredients)
   const headingOf = headingFinder(names.keyOf)
   const shelves = headingsIn(data.sectionOrder)
@@ -32,6 +39,7 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
 
   const run = async (action: () => Promise<void>, after = onChanged) => {
     setFailure('')
+    setUsedUp(undefined)
     try {
       await action()
       await after()
@@ -47,7 +55,26 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
   const close = () => {
     setFailure('')
     setEditing(undefined)
+    setEditingRemnant(undefined)
   }
+  const useUp = async ({ id, name }: Remnant) => {
+    if (usingUp.current) return
+    usingUp.current = true
+    let undo = async () => {}
+    if (await run(async () => void (undo = await repository.useUpRemnant(id)))) setUsedUp({ name, undo })
+    usingUp.current = false
+  }
+  // 絞っている間に全部なくなっても、検索の文字を消せるようにする
+  const searchable = staples.length + remnants.length > 0 || query !== ''
+  const jumps = [
+    ...(foundRemnants.length > 0 ? [{ id: 'remnants', label: '使いかけ' }] : []),
+    ...shelves.map(({ heading }) => ({ id: `staples-${heading}`, label: headingLabel(heading) })),
+  ]
+  const addRemnant = (
+    <button type="button" className="add-remnant" onClick={() => setEditingRemnant('new')}>
+      使いかけを追加
+    </button>
+  )
 
   return (
     <main>
@@ -57,33 +84,67 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
           常備品を追加
         </button>
       </header>
-      {failure && !editing && (
+      {failure && !editing && !editingRemnant && (
         <p className="error" role="alert">
           {failure}
         </p>
       )}
+      {searchable && (
+        <SearchBox label="常備品を探す" value={query} onChange={setQuery} />
+      )}
       {staples.length === 0 ? (
         <p className="empty">まだ常備品がありません。「常備品を追加」から登録してください。</p>
       ) : (
-        <>
-          <SearchBox label="常備品を探す" value={query} onChange={setQuery} />
-          <p className="left">{short === 0 ? '全部そろっています' : `買い足し ${short}件`}</p>
-          {found.length === 0 && <NotFound query={query} />}
-        </>
+        <p className="left">{short === 0 ? '全部そろっています' : `買い足し ${short}件`}</p>
+      )}
+      {searchable && found.length + foundRemnants.length === 0 && (
+        <NotFound query={query} />
       )}
 
-      {shelves.length > 1 && (
+      {jumps.length > 1 && (
         <nav className="jumps" aria-label="見出しへ飛ぶ">
-          {shelves.map(({ heading }) => (
+          {jumps.map(({ id, label }) => (
             <button
-              key={heading}
+              key={id}
               type="button"
-              onClick={() => document.getElementById(`staples-${heading}`)?.scrollIntoView()}
+              onClick={() => document.getElementById(id)?.scrollIntoView()}
             >
-              {headingLabel(heading)}
+              {label}
             </button>
           ))}
         </nav>
+      )}
+      {remnants.length === 0 && query.trim() === '' && addRemnant}
+      {foundRemnants.length > 0 && (
+        <section id="remnants" className="shop-section">
+          <div className="remnants-head">
+            <h3>使いかけ</h3>
+            {addRemnant}
+          </div>
+          <ul>
+            {foundRemnants.map((remnant) => (
+              <li key={remnant.id} className="staple">
+                <button
+                  type="button"
+                  className="staple-name"
+                  aria-label={`使いかけの${remnant.name}を編集`}
+                  onClick={() => setEditingRemnant(remnant)}
+                >
+                  <span className="shop-name">{remnant.name}</span>{' '}
+                  <span className="shop-amount">{remnant.note}</span>
+                </button>
+                <button
+                  type="button"
+                  className="use-up"
+                  aria-label={`${remnant.name}を使い切った`}
+                  onClick={() => void useUp(remnant)}
+                >
+                  使い切った
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {shelves.map(({ heading, items }) => (
         <section key={heading} id={`staples-${heading}`} className="shop-section">
@@ -119,6 +180,25 @@ export function StaplesView({ data, repository, onChanged, onSaved }: Props) {
         </section>
       ))}
 
+      {usedUp && (
+        <div className="undo" role="status">
+          <span className="undo-text">「{usedUp.name}」を使い切りました</span>
+          <button type="button" onClick={() => void run(usedUp.undo)}>
+            元に戻す
+          </button>
+        </div>
+      )}
+      {editingRemnant && (
+        <RemnantDialog
+          remnant={editingRemnant === 'new' ? undefined : editingRemnant}
+          ingredients={data.ingredients}
+          failure={failure}
+          onClose={close}
+          onSubmit={async (item, base) => {
+            if (await run(() => repository.saveRemnant(item, base))) close()
+          }}
+        />
+      )}
       {editing && (
         <StapleDialog
           staple={editing === 'new' ? undefined : editing}

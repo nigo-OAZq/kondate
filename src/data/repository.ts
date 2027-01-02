@@ -46,6 +46,7 @@ import type {
   Setting,
   Shopping,
   SourceMarks,
+  Remnant,
   Staple,
   StapleState,
   Week,
@@ -65,6 +66,7 @@ import {
 } from '../domain/week'
 import { localLastWeek, type LastWeek } from './lastWeek'
 import { SEED_DISHES, SEED_SAME, SEED_SECTIONS, SEED_WEIGHTS } from './seed'
+import { REMNANTS_ID, fromRemnantsDoc, toRemnantsDoc, type RemnantsDoc } from './remnantsDoc'
 import {
   STAPLES_ID,
   fromStaplesDoc,
@@ -87,6 +89,8 @@ export interface Data {
   weeks: Week[]
   sectionOrder: SectionId[]
   staples: Staple[]
+  /** 使いかけ */
+  remnants: Remnant[]
   shopping: Shopping
   weights: Weight[]
   same: SameNames
@@ -181,6 +185,10 @@ export interface Repository {
   removeStaple(id: string): Promise<void>
   /** 買い物リストで常備品を買ったことにする、または戻す。常備品の状態も一緒に変わる */
   setStapleBought(id: string, bought: boolean): Promise<void>
+  /** 使いかけを登録する、または直す。base は編集を始めたときの内容。同じ物は2つ登録できない */
+  saveRemnant(item: Pick<Remnant, 'name' | 'note'>, base?: Remnant): Promise<void>
+  /** 使い切ったので消す。戻り値を呼ぶと、元に戻す */
+  useUpRemnant(id: string): Promise<() => Promise<void>>
   moveSection(id: SectionId, step: -1 | 1): Promise<void>
   /** 目安の重さを足す、または直す。base は編集を始めたときの内容 */
   saveWeight(weight: Weight, base?: Weight): Promise<void>
@@ -459,6 +467,7 @@ export async function openRepository(
   const weekRef = (id: string) => doc(db, 'weeks', id) as DocumentReference<WeekDoc, WeekDoc>
   const shoppingRef = doc(db, 'shopping', SHOPPING_ID) as DocumentReference<ShoppingDoc, ShoppingDoc>
   const staplesRef = doc(db, 'shopping', STAPLES_ID)
+  const remnantsRef = doc(db, 'shopping', REMNANTS_ID)
   const listeners = new Set<() => void>()
   // 送信中の数だけだと、前に閉じたときの送り残しが分からないので、控えの状態も見る
   let sending = 0
@@ -638,6 +647,7 @@ export async function openRepository(
   }
 
   const readStaples = async () => fromStaplesDoc((await readMarks(STAPLES_ID)) as StaplesDoc)
+  const readRemnantsDoc = async () => (await readMarks(REMNANTS_ID)) as RemnantsDoc
   const readShoppingDoc = async () => (await readMarks(SHOPPING_ID)) as ShoppingDoc
 
   async function readCatalog(): Promise<Catalog> {
@@ -848,6 +858,9 @@ export async function openRepository(
 
   const sendStaples = (patch: StaplesPatch) => send(setDoc(staplesRef, patch, { merge: true }))
 
+  const sendRemnants = (items: Record<string, object>) =>
+    send(setDoc(remnantsRef, { items }, { merge: true }))
+
   function send(writing: Promise<void>) {
     sending++
     writing
@@ -967,10 +980,11 @@ export async function openRepository(
 
   return {
     async load() {
-      const [catalog, weeks, staples, marks] = await Promise.all([
+      const [catalog, weeks, staples, remnants, marks] = await Promise.all([
         readCatalog(),
         readWeeks(),
         readStaples(),
+        readRemnantsDoc(),
         readShoppingDoc(),
       ])
       const { dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS, same = SEED_SAME } = catalog
@@ -983,6 +997,7 @@ export async function openRepository(
         weeks: weeks.map((w) => dropServings(w, today)),
         sectionOrder: completeSectionOrder(sectionOrder?.order),
         staples,
+        remnants: fromRemnantsDoc(remnants),
         shopping: fromShoppingDoc(marks),
         weights,
         same,
@@ -1487,6 +1502,44 @@ export async function openRepository(
       send(batch.commit())
     },
 
+    async saveRemnant(item, base) {
+      const [doc, { same = SEED_SAME }] = await Promise.all([readRemnantsDoc(), readCatalog()])
+      const remnants = fromRemnantsDoc(doc)
+      if (base && !remnants.some((r) => r.id === base.id)) {
+        throw new PlanError('相手がこの使いかけを「使い切った」にしました。「やめる」で戻ってください')
+      }
+      const fields = { name: normalizeText(item.name), note: item.note.trim() }
+      const { name } = fields
+      // 圏外で同じ物が2つできていても、名前を変えなければ編集できる
+      const { keyOf } = namesOf(same.groups, [])
+      const twin = remnants.find((r) => r.id !== base?.id && keyOf(r.name) === keyOf(name))
+      if (name !== base?.name && twin) {
+        throw new PlanError(
+          `${twin.name === name ? '' : `「${name}」と同じ物の`}「${twin.name}」が、もう使いかけにあります。今ある物の残りを直してください`,
+        )
+      }
+      const updatedAt = new Date().toISOString()
+      if (!base) {
+        const id = newId()
+        sendRemnants({ [id]: { id, ...fields, updatedAt, order: nextOrder() } })
+        return
+      }
+      // 開いている間に相手が直した所を戻さないように、変えた項目だけを送る
+      const changed = Object.entries(fields).filter(
+        ([key, value]) => base[key as keyof typeof fields] !== value,
+      )
+      if (changed.length === 0) return
+      sendRemnants({ [base.id]: { ...Object.fromEntries(changed), updatedAt } })
+    },
+
+    async useUpRemnant(id) {
+      const before = (await readRemnantsDoc()).items?.[id]
+      // 押す直前に相手が使い切っていたら、戻しても復活させない
+      if (before?.order === undefined) return async () => {}
+      sendRemnants({ [id]: deleteField() })
+      return async () => sendRemnants({ [id]: before })
+    },
+
     moveSection(id, step) {
       return transact(async (_tx, catalog) => {
         const order = moveInOrder(completeSectionOrder(catalog.sectionOrder?.order), id, step)
@@ -1560,10 +1613,11 @@ export async function openRepository(
     },
 
     async exportAll() {
-      const [catalog, weeks, staples, marks] = await Promise.all([
+      const [catalog, weeks, staples, remnantsDoc, marks] = await Promise.all([
         readCatalog(),
         readWeeks(),
         readStaples(),
+        readRemnantsDoc(),
         readShoppingDoc(),
       ])
       const { dishes, ingredients, sectionOrder, weights = SEED_WEIGHTS, same = SEED_SAME } = catalog
@@ -1572,10 +1626,11 @@ export async function openRepository(
       if (sectionOrder) settings.push({ id: 'sectionOrder', ...sectionOrder })
       if (last) settings.push({ id: 'lastWeek', ...last })
       const shopping = fromShoppingDoc(marks)
-      return { dishes, ingredients, weeks, settings, staples, shopping, weights, same }
+      const remnants = fromRemnantsDoc(remnantsDoc)
+      return { dishes, ingredients, weeks, settings, staples, shopping, weights, same, remnants }
     },
 
-    async replaceAll({ dishes, ingredients, weeks, settings, staples, shopping, weights, same }) {
+    async replaceAll({ dishes, ingredients, weeks, settings, staples, shopping, weights, same, remnants }) {
       const order = settings.find((s) => s.id === 'sectionOrder')
       const last = settings.find((s) => s.id === 'lastWeek')
       const now = new Date().toISOString()
@@ -1586,6 +1641,8 @@ export async function openRepository(
         tx.set(shoppingRef, clean({ ...toShoppingDoc(shopping ?? EMPTY_SHOPPING, now), rev }))
         // 常備品に対応する前のファイルなら、今の常備品をそのまま残す
         if (staples) tx.set(staplesRef, toStaplesDoc(staples))
+        // 使いかけも同じ
+        if (remnants) tx.set(remnantsRef, toRemnantsDoc(remnants))
         const next: Catalog = {
           ops: old.ops,
           dishes,

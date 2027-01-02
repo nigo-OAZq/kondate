@@ -9,10 +9,10 @@ import { isValidDate } from './week'
 const APP = 'kondate'
 /**
  * 2 で作り置き、3 で常備品を追加し、4 で人数をなくし、5 で買い物リストを1つにし、
- * 6 で目安の重さ、7 で料理の区分、リンク、メモと、副菜・汁物の候補、8 で「同じ物」、9 で「どちらでもいい」材料を追加した。
+ * 6 で目安の重さ、7 で料理の区分、リンク、メモと、副菜・汁物の候補、8 で「同じ物」、9 で「どちらでもいい」材料、10 で使いかけを追加した。
  * 前のファイルも読める。ただし、週ごとだったころの買い物リストの印は捨てる
  */
-const FORMAT = 9
+const FORMAT = 10
 
 export interface Backup {
   app: typeof APP
@@ -106,6 +106,10 @@ const isStaples = (v: unknown) =>
       // 知らない見出しは自動として扱うので、読み込みは止めない
       (s.heading === undefined || isText(s.heading)),
   ) && isUnique(v, 'id')
+
+const isRemnants = (v: unknown) =>
+  isListOf(v, (r) => isFilled(r.id) && isFilled(r.name) && isText(r.note) && isText(r.updatedAt)) &&
+  isUnique(v, 'id')
 
 const isMark = (v: unknown) =>
   isObject(v) &&
@@ -255,7 +259,7 @@ export function parseBackup(text: string): Backup {
   }
   const { data } = file
   if (
-    ![1, 2, 3, 4, 5, 6, 7, 8, FORMAT].includes(file.format as number) ||
+    ![1, 2, 3, 4, 5, 6, 7, 8, 9, FORMAT].includes(file.format as number) ||
     !isText(file.exportedAt) ||
     Number.isNaN(Date.parse(file.exportedAt)) ||
     !isObject(data) ||
@@ -266,7 +270,8 @@ export function parseBackup(text: string): Backup {
     !(data.staples === undefined ? (file.format as number) < 3 : isStaples(data.staples)) ||
     !(data.shopping === undefined ? (file.format as number) < 5 : isShopping(data.shopping)) ||
     !(data.weights === undefined ? (file.format as number) < 6 : isWeights(data.weights)) ||
-    !(data.same === undefined ? (file.format as number) < 8 : isSame(data.same))
+    !(data.same === undefined ? (file.format as number) < 8 : isSame(data.same)) ||
+    !(data.remnants === undefined ? (file.format as number) < 10 : isRemnants(data.remnants))
   ) {
     throw new BackupError('ファイルが壊れているため、読み込めません')
   }

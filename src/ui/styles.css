@@ -1216,6 +1216,13 @@ main:has(.undo) {
   font-size: 13px;
 }
 
+.remnant-mark {
+  display: block;
+  color: var(--have);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .choose {
   flex: none;
   padding: 0 8px;
@@ -1333,6 +1340,40 @@ main:has(.undo) {
   min-width: 0;
   padding: 4px 0;
   line-height: 1.3;
+}
+
+.remnants-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 6px;
+}
+
+.jumps ~ .shop-section .remnants-head h3,
+.remnants-head h3 {
+  margin: 0;
+}
+
+.add-remnant {
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+main > .add-remnant {
+  display: block;
+  margin-top: 8px;
+}
+
+.use-up {
+  flex: none;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.undo-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .delete-staple {

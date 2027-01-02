@@ -12,6 +12,7 @@ import {
 } from '../domain/shopping'
 import { namesOf } from '../domain/sameNames'
 import { groupSlots, type Slot } from '../domain/choices'
+import { remnantMarks } from '../domain/remnants'
 import { stapleRows } from '../domain/staples'
 import { SECTIONS, type ExtraItem } from '../domain/types'
 import { formatDate } from '../domain/week'
@@ -19,6 +20,7 @@ import { ChoiceDialog } from './ChoiceSection'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExtraDialog } from './ExtraDialog'
 import { PeriodDialog } from './PeriodDialog'
+import { RemnantMarks } from './RemnantMarks'
 import { SectionOrderDialog } from './SectionOrderDialog'
 
 interface Props {
@@ -55,6 +57,11 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
     data.shopping,
     data.staples,
   )
+  const names = namesOf(data.same.groups, data.ingredients)
+  /** 使いかけの印。献立の材料の行にだけ付ける */
+  const marksOf = (rows: ShoppingRow[]) => [
+    ...new Set(rows.flatMap((r) => remnantMarks(r.options ?? [r.name], data.remnants, names.keyOf))),
+  ]
   const homeNames = [...new Set(home.map((r) => r.name))]
   const staples = stapleRows(data.staples, bought)
   const rows = [...listed, ...staples, ...extras]
@@ -177,6 +184,7 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
                       <span className="shop-name">{row.name}</span>{' '}
                       <span className="shop-amount">{formatLine(row)}</span>
                       {row.added && <span className="increased">チェックした後に増えた分</span>}
+                      <RemnantMarks marks={marksOf([row])} />
                     </span>
                   </label>
                   {choiceButton(row.name, [row])}
@@ -257,6 +265,7 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
                     <span className="shop-name">{name}</span>{' '}
                     <span className="shop-amount">{same.map(formatLine).join('、')}</span>
                     {stocked && <span className="made-in">{stocked.join('と')}がある</span>}
+                    <RemnantMarks marks={marksOf(same)} />
                   </span>
                   {choiceButton(name, same)}
                   <button
@@ -294,7 +303,8 @@ export function ShoppingView({ data, today, repository, onChanged }: Props) {
         <ChoiceDialog
           slots={choosing}
           shopping={data.shopping}
-          names={namesOf(data.same.groups, data.ingredients)}
+          names={names}
+          remnants={data.remnants}
           onClose={() => setChoosing(undefined)}
           onChoose={(picks) => {
             // 選ぶと行が移るので、閉じてリストを見せる

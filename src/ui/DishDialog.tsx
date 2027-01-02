@@ -3,8 +3,10 @@ import { formatQuantity } from '../domain/dishForm'
 import { joinNames, namesIn } from '../domain/choices'
 import { isLink } from '../domain/link'
 import type { Names } from '../domain/sameNames'
-import type { Dish, Ingredient } from '../domain/types'
+import { remnantMarks } from '../domain/remnants'
+import type { Dish, Ingredient, Remnant } from '../domain/types'
 import { Modal } from './Modal'
+import { RemnantMarks } from './RemnantMarks'
 
 /** 料理と、その材料の名前を調べるための一覧 */
 export interface ShownDish {
@@ -16,6 +18,8 @@ interface Props extends ShownDish {
   /** 「どちらでもいい」材料で選んだ名前。キーは DishItem の id */
   chosen: Map<string, string>
   names: Names
+  /** 材料に印を付ける使いかけ。終わった週では渡さない */
+  remnants?: Remnant[] | undefined
   failure: string
   /** 「どちらでもいい」材料を選ぶ所。選べないときは渡さない */
   choice?: ReactNode
@@ -23,7 +27,7 @@ interface Props extends ShownDish {
 }
 
 /** 献立で料理名を押したときに出す、材料、メモ、元のレシピ */
-export function DishDialog({ dish, ingredients, chosen, names, failure, choice, onClose }: Props) {
+export function DishDialog({ dish, ingredients, chosen, names, remnants = [], failure, choice, onClose }: Props) {
   // 何もしないと、一番下のボタンが選ばれ、長い料理では下まで送られた状態で開く
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => title.current?.focus(), [])
@@ -37,12 +41,19 @@ export function DishDialog({ dish, ingredients, chosen, names, failure, choice, 
         <p className="hint">材料は登録されていません。</p>
       ) : (
         <ul className="ingredients" aria-label="材料">
-          {dish.items.map((item) => (
-            <li key={item.id}>
-              <span>{chosen.get(item.id) ?? joinNames(namesIn(item, byId, names))}</span>
-              <span className="shop-amount">{formatQuantity(item.quantity)}</span>
-            </li>
-          ))}
+          {dish.items.map((item) => {
+            const pick = chosen.get(item.id)
+            const materials = pick === undefined ? namesIn(item, byId, names) : [pick]
+            return (
+              <li key={item.id}>
+                <span>
+                  {joinNames(materials)}
+                  <RemnantMarks marks={remnantMarks(materials, remnants, names.keyOf)} />
+                </span>
+                <span className="shop-amount">{formatQuantity(item.quantity)}</span>
+              </li>
+            )
+          })}
         </ul>
       )}
       {choice}
